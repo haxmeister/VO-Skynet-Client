@@ -137,3 +137,67 @@ the game. Lua 5.3 passed all 33 checks and the mock plugin command
 with this stricter test harness.
 
 Repeat the command in VO to obtain the actual library results.
+
+### Game test (2026-12-27): first port passed
+
+After the command fix, VO reported Lua 5.1, TCPSocket as a table, and
+PASS for both bundled TCP and Lunajson loads. All 33 compatibility
+checks passed; the 25 policy checks produced the same 10 warnings
+as the standalone tests. This confirms the original port works in the
+actual game, not just in the simulated environment. No connection was
+attempted.
+
+## Strict VO port
+
+We kept the same underlying library and its original encoder. The
+adapter now checks valid UTF-8 (RFC 3629) before decoding or encoding,
+validates outgoing table shapes, and consumes exactly one JSON
+document. The decoder rejects duplicate names after interpreting
+escapes, rejects non-finite numeric results, and checks depth before
+entering each object or array. The null sentinel ensures JSON null
+does not become a missing Lua table entry.
+
+Limits are based on the current SkyNet server protocol: 65,536 bytes
+per JSON document (not including the framing newline), and at most 32
+nested containers. For now the client applies the same size limit in
+both directions; confirm that server replies fit it when building the
+transport. The adapter still accepts JSON scalar roots for testing.
+The future protocol layer will require an object with an action field.
+
+Output uses these rules:
+
+- A plain empty table is an object; a table with index 0 set to 0 is
+  an empty array.
+- Arrays are dense, start at index 1, and may carry an exact length at
+  index 0. Use `json.null`, not missing Lua entries, for JSON null.
+- Object keys must be strings. Array indices must be positive integers.
+  Mixed keys, oversized or inconsistent array markers, cycles, and
+  unsupported Lua values are rejected.
+- Strings and object names must be valid UTF-8. Numbers must be finite.
+  Lua 5.1 uses floating-point numbers; arbitrary-precision JSON numbers
+  are not promised.
+- A size preflight bounds work even for shared tables; the final encoded
+  byte length is checked again.
+
+These are SkyNet policy rules, including some choices stricter than the
+JSON grammar in RFC 8259. They do not mean every JSON library must
+reject duplicate names or use our limits.
+
+### Strict port tests
+
+Lua 5.3: 47 compatibility checks passed, 0 failures; all 25 policy
+checks passed (0 warnings). The strict global mock also passed.
+The strict port still needs a fresh test in the actual game.
+
+CI uses the public [JSONTestSuite](https://github.com/nst/JSONTestSuite)
+parsing corpus pinned at `1ef36fa01286573e846ac449e8683f8833c5b26a`. It expects all
+93 policy-compatible valid documents to decode and round-trip, all 188
+invalid documents to be rejected, and the two otherwise valid documents
+with duplicate keys to be rejected by SkyNet policy. The 35
+implementation-defined cases are reported separately. This corpus is
+host-only and is not installed by players.
+
+References:
+- [RFC 8259: JSON](https://www.rfc-editor.org/rfc/rfc8259.html)
+- [RFC 3629: UTF-8](https://www.rfc-editor.org/rfc/rfc3629.html)
+- [SkyNet server API](https://github.com/haxmeister/VO-Skynet-Server/blob/feature/server-foundation/docs/api.md)

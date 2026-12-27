@@ -1,4 +1,5 @@
 -- VO adaptation: replace three table metatables with explicit lookups.
+-- SkyNet policy: bound nesting, reject duplicate keys and non-finite numbers.
 local tonumber, tostring = tonumber, tostring
 local floor, inf =
       math.floor, math.huge
@@ -31,7 +32,8 @@ minus_zero = -minus_zero
 local _ENV = nil
 
 
-local function newdecoder()
+local function newdecoder(max_depth)
+	max_depth = max_depth or 32
 	local json, pos, nullv, arraylen, rec_depth
 
 	-- `f` is the temporary for dispatcher[c] and
@@ -126,6 +128,13 @@ local function newdecoder()
 		return decode_error('invalid number')
 	end
 
+	local function finite_number(n)
+		if not n or not (-inf < n and n < inf) then
+			return decode_error('number out of range')
+		end
+		return n
+	end
+
 	-- `0(\.[0-9]*)?([eE][+-]?[0-9]*)?`
 	local function f_zro(mns)
 		local num, c = match(json, '^(%.?[0-9]*)([-+.A-Za-z]?)', pos)  -- skipping 0
@@ -165,7 +174,7 @@ local function newdecoder()
 		end
 
 		pos = pos + #num
-		c = fixedtonumber(num)
+		c = finite_number(fixedtonumber(num))
 
 		if mns then
 			c = -c
@@ -192,9 +201,9 @@ local function newdecoder()
 		end
 
 		pos = pos + #num
-		c = fixedtonumber(num)
+		c = finite_number(fixedtonumber(num))
 		if intwraps and #num >= 19 then
-			c = fix_bigint(num, c)
+			c = finite_number(fix_bigint(num, c))
 		end
 
 		if mns then
@@ -416,8 +425,8 @@ local function newdecoder()
 	-- array
 	local function f_ary()
 		rec_depth = rec_depth + 1
-		if rec_depth > 1000 then
-			decode_error('too deeply nested json (> 1000)')
+		if rec_depth > max_depth then
+			decode_error('too deeply nested json')
 		end
 		local ary = {}
 
@@ -453,10 +462,10 @@ local function newdecoder()
 	-- objects
 	local function f_obj()
 		rec_depth = rec_depth + 1
-		if rec_depth > 1000 then
-			decode_error('too deeply nested json (> 1000)')
+		if rec_depth > max_depth then
+			decode_error('too deeply nested json')
 		end
-		local obj = {}
+		local obj, seen = {}, {}
 
 		pos = match(json, '^[ \n\r\t]*()', pos)
 		if byte(json, pos) == 0x7D then  -- check closing bracket '}' which means the object empty
@@ -470,6 +479,10 @@ local function newdecoder()
 				end
 				pos = newpos+1
 				local key = f_str(true)  -- parse key
+				if seen[key] then
+					decode_error("duplicate object member")
+				end
+				seen[key] = true
 
 				-- optimized for compact json
 				-- c1, c2 == ':', <the first char of the value> or

@@ -9,9 +9,10 @@ https://github.com/haxmeister/VO-Skynet-RmlUi.
 
 ## Current step: test our bundled libraries
 
-This branch contains our TCP library and evaluates a port of Lunajson
-1.2.4 that does not use metatables. It does not connect to any server
-yet. The JSON library is still a candidate, not a production codec.
+This branch contains our TCP library and a strict port of Lunajson
+1.2.4 that does not use metatables. The original port passed the game
+test. We are now testing the strict port. It does not connect to any
+server yet.
 
 Install the plugin folder in VO's plugins folder as you would other
 plugins. It must contain `main.lua`, `TCP/`, `JSON/` and `tests/`.
@@ -25,8 +26,10 @@ In the VO console, type:
 
 The probe prints the Lua version, whether the two libraries loaded,
 and its JSON test results. Please send the output to the developer.
-Policy warnings are expected: they report features of the parser that
-SkyNet may need to guard against, not whether the module can load in VO.
+Both compatibility failures and policy warnings should now be zero.
+The decoder and encoder reject invalid UTF-8, duplicate object names
+on input, invalid numbers, unsafe Lua table shapes, and overly large or
+deep messages.
 
 On a machine with Lua, run from the root of the repo:
 
@@ -36,7 +39,9 @@ lua tests/run_json_probe.lua
 
 Or use `texlua tests/run_json_probe.lua` if you have TeX Live. The command
 `lua tests/mock_vo.lua` checks the plugin entry point with a fake VO API.
-Read [the initial evaluation](docs/json-evaluation.md) for the results
+CI also runs a pinned external JSONTestSuite corpus using the restricted
+loader. This is a developer test only, not a player dependency.
+Read [the evaluation](docs/json-evaluation.md) for the results
 and known limits.
 
 ## Dependencies

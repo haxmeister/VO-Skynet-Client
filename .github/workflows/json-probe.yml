@@ -34,3 +34,12 @@ jobs:
         run: lua${{ matrix.lua }} tests/run_json_probe.lua
       - name: Test the UI-free plugin
         run: lua${{ matrix.lua }} tests/mock_vo.lua
+      - name: Check out pinned JSONTestSuite corpus
+        uses: actions/checkout@v4
+        with:
+          repository: nst/JSONTestSuite
+          ref: 1ef36fa01286573e846ac449e8683f8833c5b26a
+          path: .json-test-suite
+          persist-credentials: false
+      - name: Check the independent JSON corpus
+        run: lua${{ matrix.lua }} tests/json_test_suite.lua .json-test-suite/test_parsing/*.json

@@ -14,15 +14,12 @@ function Probe.run(json, emit)
         end
     end
 
-    -- Decode an entire document, allowing only JSON whitespace after it.
-    -- This position check is not a complete JSON grammar validator.
+    -- Test the complete-document decoder itself, not a probe-only
+    -- trailing-data check that could hide a production decoder gap.
     local function decode(text)
-        local value, pos, err = json.decode(text, 1, json.null)
+        local value, pos, err = json.decode(text)
         if err then return nil, err end
         if type(pos) ~= "number" then return nil, "missing end position" end
-        if string.find(text, "[^ \t\r\n]", pos) then
-            return nil, "trailing data"
-        end
         return value, nil
     end
 
@@ -53,8 +50,8 @@ function Probe.run(json, emit)
 
     emit("JSON evaluation: " .. tostring(json.version))
 
-    check("expected dkjson version", function()
-        return json.version == "Lunajson 1.2.4 (VO port)"
+    check("expected Lunajson version", function()
+        return json.version == "Lunajson 1.2.4 (VO strict port)"
     end)
     check("encode ping", function()
         return json.encode({action = "system.ping"}) == '{"action":"system.ping"}'
@@ -186,7 +183,7 @@ function Probe.run(json, emit)
         return err ~= nil and decode("123") == 123
     end)
 
-    emit("Strictness observations (not compatibility failures):")
+    emit("Strict JSON policy checks:")
     observe("line comment", "// comment\n{}")
     observe("block comment", "/* comment */{}")
     observe("invalid escape", [["\q"]])
@@ -214,10 +211,10 @@ function Probe.run(json, emit)
     end)
     note("reject overflow number rather than infinity", function()
         local v, err = decode("1e999")
-        return err ~= nil or (type(v) == "number" and v < math.huge)
+        return err ~= nil
     end)
 
-    emit("Additional encoder-policy observations:")
+    emit("Additional encoder policy checks:")
     note("reject invalid UTF-8 on encode", function()
         return not pcall(json.encode, string.char(255))
     end)
@@ -235,6 +232,109 @@ function Probe.run(json, emit)
     end)
     note("reject array elements beyond the declared length", function()
         return not pcall(json.encode, {[0] = 1, [2] = 2})
+    end)
+
+    -- Boundaries and regression checks for the strict adapter.
+    local function rejected(text)
+        local value, err = decode(text)
+        return value == nil and err ~= nil
+    end
+    local function encode_rejected(value)
+        return not pcall(json.encode, value)
+    end
+    check("UTF-8 valid boundary code points", function()
+        local s = string.char(0x7F, 0xC2, 0x80, 0xDF, 0xBF,
+            0xE0, 0xA0, 0x80, 0xED, 0x9F, 0xBF,
+            0xEE, 0x80, 0x80, 0xF0, 0x90, 0x80, 0x80,
+            0xF4, 0x8F, 0xBF, 0xBF)
+        return decode(json.encode(s)) == s
+    end)
+    check("UTF-8 reject malformed sequences in values and keys", function()
+        local bad = {
+            string.char(0x80), string.char(0xC0, 0x80), string.char(0xC1, 0xBF),
+            string.char(0xC2), string.char(0xE0, 0x9F, 0xBF),
+            string.char(0xED, 0xA0, 0x80), string.char(0xE2, 0x82),
+            string.char(0xF0, 0x8F, 0xBF, 0xBF),
+            string.char(0xF4, 0x90, 0x80, 0x80),
+            string.char(0xF5, 0x80, 0x80, 0x80),
+            string.char(0xF0, 0x90, 0x80), string.char(0xC2, 0x41),
+        }
+        for _, s in pairs(bad) do
+            if not rejected('"' .. s .. '"')
+                or not rejected('{"' .. s .. '":1}')
+                or not encode_rejected(s)
+                or not encode_rejected({[s] = 1}) then return false end
+        end
+        return decode('"ok"') == "ok"
+    end)
+    check("duplicate decoded keys including null and false", function()
+        return rejected([[{"a":null,"\u0061":2}]])
+            and rejected([[{"a":false,"a":true}]])
+            and rejected('{"outer":{"a":1,"a":2}}')
+            and rejected('{"' .. cafe .. '":1,"Caf\\u00e9":2}')
+            and decode('{"a":1,"b":{"a":2}}').b.a == 2
+    end)
+    check("both positive and negative exponent overflow", function()
+        return rejected("1e999") and rejected("-1e999")
+            and rejected("0.1e999") and rejected("-0.1e999")
+            and rejected('{"n":1e999}') and decode("1e100") == 1e100
+    end)
+    check("depth boundary on decode", function()
+        local function nested(n)
+            return string.rep("[", n) .. "0" .. string.rep("]", n)
+        end
+        return decode(nested(32)) ~= nil and rejected(nested(33))
+            and decode('{"ok":true}').ok == true
+    end)
+    check("depth boundary on encode", function()
+        local value = 0
+        for i = 1, 32 do value = {value} end
+        return #json.encode(value) == 65 and encode_rejected({value})
+    end)
+    check("mixed container depth", function()
+        local head, tail = string.rep('{"a":[', 16), string.rep(']}', 16)
+        return decode(head .. '0' .. tail) ~= nil
+            and rejected(head .. '{}' .. tail)
+    end)
+    check("reject oversized input and output", function()
+        local s = string.rep("a", 65534)
+        return #json.encode(s) == 65536 and decode(json.encode(s)) == s
+            and rejected('"' .. s .. 'a"')
+            and encode_rejected(s .. "a")
+    end)
+    check("escaped output counts toward byte limit", function()
+        local s = string.rep(string.char(0), 10922)
+        return #json.encode(s) == 65534
+            and encode_rejected(s .. string.char(0))
+    end)
+    check("marked array must be dense", function()
+        return encode_rejected({[0] = 3, [1] = 1, [3] = 3})
+            and encode_rejected({[0] = 1, label = "bad"})
+            and json.encode({[0] = 3, [1] = 1, [2] = json.null, [3] = false})
+                == "[1,null,false]"
+    end)
+    check("reject invalid array indices and markers", function()
+        return encode_rejected({[1] = 1, [2.5] = 2})
+            and encode_rejected({[1] = 1, [-2] = 2})
+            and encode_rejected({[0] = 1e100})
+            and encode_rejected({[0] = math.huge})
+            and encode_rejected({[0] = "1"})
+    end)
+    check("ordinary dense and empty table encoding", function()
+        return json.encode({true, false, json.null}) == "[true,false,null]"
+            and json.encode({[0] = 0}) == "[]" and json.encode({}) == "{}"
+    end)
+    check("shared tables allowed without unbounded expansion", function()
+        local t = {1}
+        if json.encode({t, t}) ~= "[[1],[1]]" then return false end
+        for i = 1, 25 do t = {t,t} end
+        return encode_rejected(t) and json.encode({1}) == "[1]"
+    end)
+    check("direct complete document decoder rejects trailing data", function()
+        local _, _, err = json.decode("{}{}")
+        local _, _, spaced = json.decode("{} \t\r\n")
+        local _, _, wrong = json.decode({})
+        return err ~= nil and spaced == nil and wrong ~= nil
     end)
 
     emit(string.format("JSON compatibility: %d passed, %d failed", passed, failed))
