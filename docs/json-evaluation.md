@@ -90,7 +90,8 @@ also checks that the decoder consumes the whole input.
 - Lua 5.3 and Lua 5.4: 33 compatibility checks passed, 0 failed.
 - Both runtimes passed the restricted loader and mock VO command tests.
 - The restricted loader now also hides setmetatable and getmetatable.
-- The Lua 5.1 game test is still pending.
+- [GitHub Actions](https://github.com/haxmeister/VO-Skynet-Client/actions/runs/52167975623): Lua 5.1 and 5.4 passed the compatibility, restricted loader, and mock VO command tests.
+- The actual Lua 5.1 game test is still pending.
 
 ### Remaining gaps
 
