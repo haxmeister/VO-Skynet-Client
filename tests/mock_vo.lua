@@ -1,9 +1,10 @@
--- Test the actual command path without a game or a network connection.
+-- Test the actual command and public API paths in a restricted VO stand-in.
 local restricted = assert(dofile("tests/restricted_loader.lua"))
-local registered = {}
+local registered, listeners, events, timers = {}, {}, {}, {}
 local socket_api, sockets = dofile("tests/mock_tcp_socket.lua")()
 local messages = {}
-local load, env = restricted({
+local env
+local load, globals = restricted({
     print = function(message)
         messages[#messages + 1] = tostring(message)
     end,
@@ -11,23 +12,49 @@ local load, env = restricted({
         assert(type(callback) == "function" and not registered[name])
         registered[name] = callback
     end,
+    RegisterEvent = function(handler, name)
+        listeners[name] = listeners[name] or {}
+        listeners[name][#listeners[name]+1] = handler
+    end,
+    ProcessEvent = function(name, data)
+        events[#events+1] = {name = name, data = data}
+        for _, handler in ipairs(listeners[name] or {}) do
+            handler[name](handler, name, data)
+        end
+    end,
+    declare = function(name, value) rawset(env, name, value) end,
+    Timer = function()
+        local timer = {}
+        function timer:SetTimeout(ms, fn)
+            self.ms, self.fn, self.killed = ms, fn, false
+        end
+        function timer:Kill() self.killed = true end
+        -- Deliberately permit firing killed timers to test stale callbacks.
+        function timer:fire() self.fn() end
+        timers[#timers+1] = timer
+        return timer
+    end,
     TCPSocket = socket_api,
     assert = assert,
     log_print = function(msg) messages[#messages+1] = msg end,
 })
+env = globals
 assert(rawget(env, "setmetatable") == nil and rawget(env, "getmetatable") == nil)
 load("main.lua")
--- VO resolves relative plugin files while main.lua is loading, not
--- necessarily while a later slash command/socket callback is running.
+local api = assert(rawget(env, "SkynetClient"))
+assert(api.version == 1)
+assert(events[1].name == "SKYNET_CLIENT_READY")
+-- Plugin-relative dofile is not usable in later callbacks in VO.
 env.dofile = function(path)
     error("plugin-relative dofile outside initialization: " .. path)
 end
-assert(registered.skynetjsontest and registered.skynetframetest and registered.skynetping and registered.skynetdisconnect)
-assert(#sockets == 0, "plugin opened a socket at load time")
+assert(registered.skynetjsontest and registered.skynetframetest
+    and registered.skynetconnect and registered.skynetstatus
+    and registered.skynetping and registered.skynetdisconnect)
+assert(#sockets == 0 and #timers == 0, "plugin opened a socket or timer at load time")
 registered.skynetjsontest()
-assert(#sockets == 0, "JSON probe opened a socket")
 registered.skynetframetest()
-assert(#sockets == 0, "framing probe opened a socket")
+assert(#sockets == 0 and #timers == 0, "probe opened a socket or timer")
 local output = table.concat(messages, "\n")
 assert(output:find("Bundled TCP loads: PASS", 1, true), output)
 assert(output:find("Lunajson load: PASS", 1, true), output)
@@ -35,24 +62,150 @@ assert(not output:find("undeclared variable", 1, true), output)
 assert(output:match("JSON compatibility: %d+ passed, 0 failed"), output)
 assert(output:match("JSON policy observations: 0 warnings / %d+ checks"), output)
 assert(output:match("U32BE framing: %d+ passed, 0 failed"), output)
-print("Mock VO command, restricted module load and probe: PASS")
+local orange, white, red = "\127FF7E00[Skynet]", "\127FFFFFF", "\127FF0001"
+assert(messages[1]:sub(1, #orange + #white) == orange .. white)
+registered.skynetping()
+assert(messages[#messages] == orange .. red .. " Ping failed: not connected" .. white)
+registered.skynetstatus()
+assert(messages[#messages] == orange .. white
+    .. " disconnected (127.0.0.1:6736), pending requests: 0" .. white)
+api.Print("Test message")
+assert(messages[#messages] == orange .. white .. " Test message" .. white)
+api.PrintError("Test error")
+assert(messages[#messages] == orange .. red .. " Test error" .. white)
+print("Mock VO module load, probes and exact chat colors: PASS")
 
-registered.skynetping()
+local function wire(payload)
+    return string.char(0,0,0,#payload) .. payload
+end
+local ping = wire('{"action":"system.ping"}')
+local pong = wire('{"action":"system.pong"}')
+local function count(name)
+    local n = 0
+    for _, event in ipairs(events) do if event.name == "SKYNET_CLIENT_" .. name then n=n+1 end end
+    return n
+end
+local function last(name)
+    for i=#events,1,-1 do
+        if events[i].name == "SKYNET_CLIENT_" .. name then return events[i].data end
+    end
+end
+
+registered.skynetconnect()
 assert(#sockets == 1 and sockets[1].host == "127.0.0.1" and sockets[1].port == 6736)
-registered.skynetping()
-assert(#sockets == 1, "overlapping ping started another connection")
+assert(api.Status().state == "connecting" and last("STATE").state == "connecting")
+assert(timers[1].ms == 10000 and not timers[1].killed)
+registered.skynetconnect()
+assert(#sockets == 1)
 local first = sockets[1]
 first:ready()
-assert(table.concat(first.sent) == string.char(0,0,0,24) .. '{"action":"system.ping"}')
-local pong = string.char(0,0,0,24) .. '{"action":"system.pong"}'
+assert(api.Status().state == "connected" and timers[1].killed)
+assert(messages[#messages] == orange .. white .. " Connected" .. white)
+timers[1]:fire()
+assert(api.Status().state == "connected")
+registered.skynetping()
+assert(table.concat(first.sent) == ping)
+assert(api.Status().pending == 1 and timers[2].ms == 10000)
+registered.skynetping()
+assert(#timers == 2 and table.concat(first.sent) == ping)
+assert(messages[#messages] == orange .. red .. " Ping failed: request already pending" .. white)
 first:read(pong:sub(1,2))
 first:read(pong:sub(3,10))
-assert(first.disconnects == 0)
+assert(first.disconnects == 0 and count("REQUEST_RESULT") == 0)
 first:read(pong:sub(11))
-assert(first.disconnects == 1)
-assert(table.concat(messages, "\n"):find("system.pong received: PASS", 1, true))
+assert(first.disconnects == 0 and api.Status().pending == 0 and timers[2].killed)
+assert(last("REQUEST_RESULT").received and last("REQUEST_RESULT").message.action == "system.pong")
+assert(last("MESSAGE").action == "system.pong")
+assert(messages[#messages] == orange .. white .. " system.pong received: PASS" .. white)
 registered.skynetping()
-assert(#sockets == 2)
+assert(table.concat(first.sent) == ping .. ping)
+timers[2]:fire() -- old timer, same reply action
+assert(api.Status().pending == 1 and api.Status().state == "connected")
+first:read(pong .. wire('{"action":"sighting.reported"}'))
+assert(count("REQUEST_RESULT") == 2 and last("MESSAGE").action == "sighting.reported")
+assert(first.disconnects == 0 and api.Status().pending == 0)
+print("Persistent connection, ping, duplicate request, unsolicited events: PASS")
+
+-- Request results may arrive out of order. A server error is still a reply.
+local a = assert(api.Request({action="system.ping"}, "system.pong"))
+local b = assert(api.Request({action="system.database_ping"}, "system.database_pong"))
+assert(b > a and api.Status().pending == 2)
+first:read(wire('{"action":"system.database_pong","ok":0,"error":"test"}'))
+assert(last("REQUEST_RESULT").request_id == b and last("REQUEST_RESULT").received
+    and last("REQUEST_RESULT").message.ok == 0)
+first:read(pong)
+assert(last("REQUEST_RESULT").request_id == a and api.Status().pending == 0)
+assert(not api.Request({}, "system.pong"))
+assert(not api.Request({action = "test"}, ""))
+assert(not api.Request({action = "test", [1]=1}, "test_result"))
+assert(api.Status().pending == 0)
+-- Invalid messages must not reach the socket. Snapshots are independent.
+local status = api.Status()
+status.state = "bad"
+assert(api.Status().state == "connected")
+print("Public request API, matching replies and status: PASS")
+
+local n = count("REQUEST_RESULT")
+local c = assert(api.Request({action="system.ping"}, "system.pong"))
+local d = assert(api.Request({action="system.database_ping"}, "system.database_pong"))
+local expired = timers[#timers-1]
+expired:fire()
+assert(first.disconnects == 1 and api.Status().state == "disconnected")
+assert(last("STATE").failed and last("STATE").reason == "request timed out: system.ping")
+assert(count("REQUEST_RESULT") == n+2)
+local failures = {}
+for _, e in ipairs(events) do
+    if e.name == "SKYNET_CLIENT_REQUEST_RESULT" and not e.data.received then
+        failures[e.data.request_id] = true
+    end
+end
+assert(failures[c] and failures[d])
+registered.skynetconnect()
+local second = sockets[2]
+expired:fire()
+assert(api.Status().state == "connecting")
+timers[#timers]:fire()
+assert(second.disconnects == 1 and api.Status().state == "disconnected")
+assert(last("STATE").reason == "connection timed out")
+assert(messages[#messages] == orange .. red .. " Disconnected: connection timed out" .. white)
+print("Connection and request timeouts, stale callbacks and cleanup: PASS")
+
+assert(api.Connect())
+local third = sockets[3]
+third:ready()
+assert(api.Request({action="system.ping"}, "system.pong"))
 registered.skynetdisconnect()
-assert(sockets[2].disconnects == 1, "cancel did not close the socket")
-print("Mock VO command, local ping and cancel: PASS")
+assert(third.disconnects == 1 and api.Status().state == "disconnected")
+assert(not last("REQUEST_RESULT").received)
+assert(api.Connect())
+local fault = sockets[4]
+fault:ready()
+assert(api.Request({action="system.ping"}, "system.pong"))
+fault:read(nil, "mock read failure")
+assert(fault.disconnects == 1 and api.Status().state == "disconnected")
+assert(last("STATE").failed and not last("REQUEST_RESULT").received)
+-- One broken event listener must not take down the connection.
+env.RegisterEvent({SKYNET_CLIENT_MESSAGE = function() error("listener failure") end},
+    "SKYNET_CLIENT_MESSAGE")
+assert(api.Connect())
+local fourth = sockets[5]
+fourth:ready()
+fourth:read(wire('{"action":"sighting.reported"}'))
+assert(api.Status().state == "connected")
+env.ProcessEvent("PLAYER_LOGGED_OUT", {})
+assert(fourth.disconnects == 1 and api.Status().state == "disconnected")
+assert(api.Connect())
+local fifth = sockets[6]
+env.ProcessEvent("UNLOAD_INTERFACE", {})
+assert(fifth.disconnects == 1 and api.Status().state == "disconnected")
+assert(not api.Connect())
+print("Manual disconnect, logout and unload: PASS")
+
+-- Independent output test: hostile control bytes cannot change colors.
+local lines = {}
+local formatter = dofile("Skynet/output.lua")(function(s) lines[#lines+1]=s end)
+formatter.info("one\n\127FF0001two\0")
+formatter.error("error\r\t")
+assert(lines[1] == orange .. white .. " one  FF0001two " .. white)
+assert(lines[2] == orange .. red .. " error  " .. white)
+print("Chat text control-byte escaping: PASS")

@@ -19,8 +19,16 @@ local transport_ok, transport = pcall(function()
     return dofile("Skynet/transport.lua")(tcp, json, framer)
 end)
 
-local function report(message)
-    print("[Skynet] " .. tostring(message))
+local output = dofile("Skynet/output.lua")(print)
+local report, report_error = output.info, output.error
+local function report_probe(message)
+    if string.match(message, "^FAIL ") or string.match(message, "^WARN ")
+        or string.match(message, "[1-9]%d* failed")
+        or string.match(message, "[1-9]%d* warnings") then
+        report_error(message)
+    else
+        report(message)
+    end
 end
 
 local function run_probe()
@@ -29,93 +37,124 @@ local function run_probe()
     if tcp_ok and type(tcp) == "table" and type(tcp.Connect) == "function" then
         report("Bundled TCP loads: PASS")
     else
-        report("Bundled TCP loads: FAIL (" .. tostring(tcp) .. ")")
+        report_error("Bundled TCP loads: FAIL (" .. tostring(tcp) .. ")")
     end
     if not json_ok or type(json) ~= "table" then
-        report("Lunajson load: FAIL (" .. tostring(json) .. ")")
+        report_error("Lunajson load: FAIL (" .. tostring(json) .. ")")
         return
     end
     if not probe_ok or type(probe) ~= "table" then
-        report("JSON probe load: FAIL (" .. tostring(probe) .. ")")
+        report_error("JSON probe load: FAIL (" .. tostring(probe) .. ")")
         return
     end
     report("Lunajson load: PASS")
-    local ok, result = pcall(probe.run, json, report)
-    if not ok then report("JSON probe failed: " .. tostring(result)) end
+    local ok, result = pcall(probe.run, json, report_probe)
+    if not ok then report_error("JSON probe failed: " .. tostring(result)) end
 end
 
 RegisterUserCommand("skynetjsontest", run_probe)
 RegisterUserCommand("skynetframetest", function()
     if not frame_ok then
-        report("U32BE load: FAIL (" .. tostring(framer) .. ")")
+        report_error("U32BE load: FAIL (" .. tostring(framer) .. ")")
         return
     end
     if not frame_probe_ok then
-        report("Framing probe load: FAIL (" .. tostring(frame_probe) .. ")")
+        report_error("Framing probe load: FAIL (" .. tostring(frame_probe) .. ")")
         return
     end
-    local ok, err = pcall(frame_probe.run, framer, report)
-    if not ok then report("Framing probe failed: " .. tostring(err)) end
+    local ok, err = pcall(frame_probe.run, framer, report_probe)
+    if not ok then report_error("Framing probe failed: " .. tostring(err)) end
 end)
 
 
--- First live transport test. Use only the documented local development
--- endpoint and the public system.ping RPC; no credentials are sent.
-local ping
-local function run_ping()
-    if ping and ping.state ~= "disconnected" then
-        report("Ping already active. Use /skynetdisconnect to cancel.")
-        return
+-- A persistent, local development session. No credentials or automatic
+-- reconnects yet. All modules are loaded during initialization.
+local session
+local function emit(name, data)
+    if name == "SKYNET_CLIENT_STATE" then
+        if data.state == "connecting" then
+            report("Connecting to " .. data.host .. ":" .. data.port)
+        elseif data.state == "connected" then
+            report("Connected")
+        elseif data.failed then
+            report_error("Disconnected: " .. tostring(data.reason))
+        else
+            report("Disconnected: " .. tostring(data.reason))
+        end
+    elseif name == "SKYNET_CLIENT_REQUEST_RESULT" and data.action == "system.ping" then
+        if data.received then
+            report("system.pong received: PASS")
+        else
+            report_error("Ping failed: " .. tostring(data.reason))
+        end
     end
-    if not tcp_ok or not json_ok then
-        report("Dependency load failed; run /skynetjsontest")
-        return
-    end
-    if not frame_ok then
-        report("U32BE load failed; run /skynetframetest")
-        return
-    end
-    if not transport_ok then
-        report("Transport load failed: " .. tostring(transport))
-        return
-    end
-    local pong = false
-    ping = transport.new({
-        onConnect = function(client)
-            report("TCP connected")
-            local sent, err = client:Send({action = "system.ping"})
-            if not sent then
-                report("Ping send failed: " .. tostring(err))
-                client:Disconnect()
-            else
-                report("system.ping sent")
-            end
-        end,
-        onMessage = function(client, message)
-            if message.action == "system.pong" then
-                pong = true
-                report("system.pong received: PASS")
-                client:Disconnect()
-            end
-        end,
-        onClose = function(_, reason, failed)
-            if failed then
-                report("Transport error: " .. tostring(reason))
-            elseif not pong then
-                report("Ping ended without pong: " .. tostring(reason))
-            end
-            report("TCP disconnected")
-        end,
-    })
-    report("Connecting to 127.0.0.1:6736")
-    ping:Connect("127.0.0.1", 6736)
+    local ok = pcall(function() ProcessEvent(name, data) end)
+    if not ok then report_error("Could not dispatch " .. name) end
 end
 
-RegisterUserCommand("skynetping", run_ping)
-RegisterUserCommand("skynetdisconnect", function()
-    if ping and ping.state ~= "disconnected" then
-        ping:Disconnect()
-    else
-        report("No active SkyNet connection")
+if transport_ok then
+    local ok, result = pcall(function()
+        return dofile("Skynet/session.lua")(transport, function() return Timer() end, emit)
+    end)
+    if ok then session = result else report_error("Session load failed: " .. tostring(result)) end
+else
+    report_error("Transport load failed: " .. tostring(transport))
+end
+
+local function ready()
+    if not session then
+        report_error("Core not available. Run /skynetjsontest and /skynetframetest.")
+        return false
     end
+    return true
+end
+
+RegisterUserCommand("skynetconnect", function()
+    if not ready() then return end
+    local ok, err = session.Connect()
+    if not ok then report_error(err) end
 end)
+RegisterUserCommand("skynetdisconnect", function()
+    if not ready() then return end
+    local ok, err = session.Disconnect()
+    if not ok then report_error(err) end
+end)
+RegisterUserCommand("skynetstatus", function()
+    if not ready() then return end
+    local status = session.Status()
+    report(status.state .. " (" .. status.host .. ":" .. status.port
+        .. "), pending requests: " .. status.pending)
+end)
+RegisterUserCommand("skynetping", function()
+    if not ready() then return end
+    local id, err = session.Request({action = "system.ping"}, "system.pong")
+    if not id then report_error("Ping failed: " .. tostring(err)) end
+end)
+
+if session then
+    local lifecycle = {}
+    function lifecycle:UNLOAD_INTERFACE()
+        session.Stop()
+    end
+    function lifecycle:PLAYER_LOGGED_OUT()
+        session.Disconnect()
+    end
+    RegisterEvent(lifecycle, "UNLOAD_INTERFACE")
+    RegisterEvent(lifecycle, "PLAYER_LOGGED_OUT")
+
+    local api = {
+        version = 1,
+        Connect = session.Connect, Disconnect = session.Disconnect,
+        Status = session.Status, Request = session.Request,
+        Print = report, PrintError = report_error,
+    }
+    -- declare is used by VO plugins to publish shared globals. Older
+    -- versions of the game also allow a normal global assignment.
+    local ok = pcall(function() declare("SkynetClient", api) end)
+    if not ok then ok = pcall(function() SkynetClient = api end) end
+    if ok then
+        emit("SKYNET_CLIENT_READY", {version = api.version})
+    else
+        report_error("Could not publish SkynetClient API")
+    end
+end

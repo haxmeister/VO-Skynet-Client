@@ -30,6 +30,9 @@ compatible. See the [server API reference](https://github.com/haxmeister/VO-Skyn
   the framer to TCP, and reports connection, message and close events.
   It closes on malformed incoming messages, framing errors, or broken
   connections. EOF in the middle of a frame is an error.
+- `Skynet/session.lua` owns a persistent connection, request tracking,
+  timeouts and the events used by the core API.
+- `Skynet/output.lua` formats normal and error messages for VO's chat.
 
 The transport uses a one MiB TCP output queue limit. It does not retry
 writes; a successful send means the data was accepted by TCP, not that
@@ -40,9 +43,9 @@ The transport's `new(callbacks)` returns an internal connection object
 with `Connect(host, port)`, `Send(message)`, and `Disconnect()` methods.
 Callbacks are `onConnect(client)`, `onMessage(client, message)`, and
 `onClose(client, reason, failed)`. State is disconnected, connecting, or
-connected. There is one close callback per attempt. The core's public
-plugin API, game events, request tracking and authentication are later
-steps.
+connected. There is one close callback per attempt. The session uses
+this internal object; other plugins should use the [public client API](client-api.md).
+Authentication is a later step.
 
 ## Test in the game
 
@@ -50,13 +53,16 @@ Install the updated core, restart VO, and use:
 
 - `/skynetjsontest`: JSON compatibility and policy checks.
 - `/skynetframetest`: U32BE framing checks; no socket is opened.
-- `/skynetping`: connect to the updated local server at
-  `127.0.0.1:6736`, send system.ping, receive system.pong, then close.
-- `/skynetdisconnect`: cancel a pending ping or connection attempt.
+- `/skynetconnect`: connect to the local server at `127.0.0.1:6736`.
+- `/skynetstatus`: show the connection state and pending requests.
+- `/skynetping`: send system.ping and receive system.pong on the existing
+  connection. Repeat without reconnecting.
+- `/skynetdisconnect`: close a connection or cancel a connection attempt.
 
-The ping command is temporary. It has manual cancellation but no
-application-level timeout or automatic reconnection yet. It deliberately
-does not send passwords, game data, or credentials. Nothing connects
+The current session has 10-second connection and request timeouts.
+The connection closes on a request timeout to prevent confusion with
+late replies. Connection attempts and requests are never retried
+by the core. No credentials are sent automatically. Nothing connects
 automatically when a player loads the plugin. Plain TCP is not encrypted;
 do not expose the development server publicly.
 
@@ -81,7 +87,7 @@ also passed the JSON regression tests and mocked commands. The
 [server and desktop CI](https://github.com/haxmeister/VO-Skynet-Server/actions/runs/52170483981)
 passed all 1,690 server and 447 headless desktop tests. The RmlUi
 view test was skipped because that library was not installed. The live
-transport test in the actual game is still pending.
+transport test later passed, as recorded below.
 
 ### VO test: deferred module load failed
 
@@ -112,6 +118,6 @@ initialization fixed the command failures. The log reported:
 
 This proves that the plugin can send and receive length-prefixed JSON
 through VO's native TCP API to the updated server, including NUL bytes
-in the frame header. The one-shot connection closed normally. Persistent
-connections, login, application-level timeouts, request tracking and
-public plugin events remain future steps.
+in the frame header. The one-shot connection closed normally. This test predates the
+persistent session, which requires its own in-game test. Login is
+still a future step.

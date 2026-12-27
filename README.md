@@ -7,7 +7,7 @@ It will not need RmlUi or IUP.
 The optional RmlUi interface lives at
 https://github.com/haxmeister/VO-Skynet-RmlUi.
 
-## Current step: test the U32BE transport
+## Current step: persistent connection
 
 This branch contains our TCP library and a strict port of Lunajson
 1.2.4 that does not use metatables. The strict port passed 47 compatibility
@@ -34,10 +34,24 @@ deep messages.
 
 Run `/skynetframetest` in VO to test binary framing without a connection.
 To test live communication, start the updated local SkyNet server
-(`feature/server-foundation`, port 6736), then run `/skynetping`.
-The test sends only a public system ping and closes after a pong.
-Use `/skynetdisconnect` to cancel a pending test. The client does not
-send credentials or reconnect automatically. See [transport details](docs/transport.md).
+(`feature/server-foundation`, port 6736). In VO, run these commands:
+
+| Command | What it does |
+| --- | --- |
+| `/skynetconnect` | Opens a connection to the local server. |
+| `/skynetstatus` | Shows connection state and pending requests. |
+| `/skynetping` | Sends a public system ping on the open connection. |
+| `/skynetdisconnect` | Closes the connection. |
+
+Wait for the Connected message before sending a ping. You can ping
+more than once without reconnecting. On a timeout, the client closes
+the connection and reports an error. It does not send credentials
+automatically or reconnect on its own.
+
+Chat messages have an orange [Skynet] label, white normal text, and red
+error text. This uses VO's existing chat window, not RmlUi or IUP.
+
+See the [client API](docs/client-api.md) and [transport details](docs/transport.md).
 
 On a machine with Lua, run from the root of the repo:
 
@@ -63,7 +77,7 @@ and [Lunajson's source details](JSON/UPSTREAM.md) for the pinned versions.
 ## Design
 
 The core will own TCP communication, JSON messages, RPC calls, and the
-game session. Slash commands will use the same public API as optional
+game session. Slash commands use the same session as the public API for optional
 interface plugins. The core will never depend on a graphical interface.
 
 The server wire protocol is documented at
