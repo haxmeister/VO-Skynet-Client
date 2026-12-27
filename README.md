@@ -34,7 +34,10 @@ On a machine with Lua, run from the root of the repo:
 lua tests/run_json_probe.lua
 ```
 
-Or use `texlua tests/run_json_probe.lua` if you have TeX Live.
+Or use `texlua tests/run_json_probe.lua` if you have TeX Live. The command
+`lua tests/mock_vo.lua` checks the plugin entry point with a fake VO API.
+Read [the initial evaluation](docs/json-evaluation.md) for the results
+and known limits.
 
 ## Dependencies
 
