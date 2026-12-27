@@ -1,4 +1,4 @@
--- Dependency evaluation only. No UI is created or socket opened.
+-- UI-free core. No connection is opened until the user asks.
 local json_ok, json = pcall(function()
     local decoder = dofile("JSON/lunajson/decoder.lua")
     local encoder = dofile("JSON/lunajson/encoder.lua")
@@ -34,3 +34,67 @@ local function run_probe()
 end
 
 RegisterUserCommand("skynetjsontest", run_probe)
+RegisterUserCommand("skynetframetest", function()
+    local ok, err = pcall(function()
+        dofile("tests/frame_probe.lua").run(dofile("Skynet/u32be.lua"), report)
+    end)
+    if not ok then report("Framing probe failed: " .. tostring(err)) end
+end)
+
+
+-- First live transport test. Use only the documented local development
+-- endpoint and the public system.ping RPC; no credentials are sent.
+local ping
+local function run_ping()
+    if ping and ping.state ~= "disconnected" then
+        report("Ping already active. Use /skynetdisconnect to cancel.")
+        return
+    end
+    if not tcp_ok or not json_ok then
+        report("Dependency load failed; run /skynetjsontest")
+        return
+    end
+    local ok, transport = pcall(function()
+        return dofile("Skynet/transport.lua")(tcp, json, dofile("Skynet/u32be.lua"))
+    end)
+    if not ok then report("Transport load failed: " .. tostring(transport)); return end
+    local pong = false
+    ping = transport.new({
+        onConnect = function(client)
+            report("TCP connected")
+            local sent, err = client:Send({action = "system.ping"})
+            if not sent then
+                report("Ping send failed: " .. tostring(err))
+                client:Disconnect()
+            else
+                report("system.ping sent")
+            end
+        end,
+        onMessage = function(client, message)
+            if message.action == "system.pong" then
+                pong = true
+                report("system.pong received: PASS")
+                client:Disconnect()
+            end
+        end,
+        onClose = function(_, reason, failed)
+            if failed then
+                report("Transport error: " .. tostring(reason))
+            elseif not pong then
+                report("Ping ended without pong: " .. tostring(reason))
+            end
+            report("TCP disconnected")
+        end,
+    })
+    report("Connecting to 127.0.0.1:6736")
+    ping:Connect("127.0.0.1", 6736)
+end
+
+RegisterUserCommand("skynetping", run_ping)
+RegisterUserCommand("skynetdisconnect", function()
+    if ping and ping.state ~= "disconnected" then
+        ping:Disconnect()
+    else
+        report("No active SkyNet connection")
+    end
+end)

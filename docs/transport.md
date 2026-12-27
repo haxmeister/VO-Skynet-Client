@@ -1,0 +1,79 @@
+# SkyNet transport
+
+The core plugin uses TCP and U32BE messages. UI plugins are not needed.
+The bundled TCP library is unchanged. It handles the raw socket, partial
+writes, and a bounded send queue. The Lua framer handles the incoming
+byte stream. The JSON codec handles content; it never parses a partial
+frame.
+
+## Wire format
+
+Each message consists of a four-byte unsigned big-endian payload length
+followed by that many UTF-8 JSON bytes. The length excludes the header.
+The maximum payload is 65,536 bytes, including any JSON whitespace, in
+either direction. This matches Linux::Event's native U32BE framer on the
+server and desktop.
+
+For example, `{"action":"system.ping"}` is 24 bytes, and its four header
+bytes are `00 00 00 18` in hex. There is no trailing delimiter.
+All clients must use the same format; the old newline protocol is not
+compatible. See the [server API reference](https://github.com/haxmeister/VO-Skynet-Server/blob/feature/server-foundation/docs/api.md).
+
+## Separation of work
+
+- `TCP/client.lua` owns raw TCP connections and queued writes.
+- `Skynet/u32be.lua` generates a header, retains incomplete headers and
+  payloads, and extracts complete messages. An oversized length is
+  rejected as soon as the header is complete.
+- `JSON/lunajson/adapter.lua` encodes and decodes complete JSON documents.
+- `Skynet/transport.lua` checks the message object and action, connects
+  the framer to TCP, and reports connection, message and close events.
+  It closes on malformed incoming messages, framing errors, or broken
+  connections. EOF in the middle of a frame is an error.
+
+The transport uses a one MiB TCP output queue limit. It does not retry
+writes; a successful send means the data was accepted by TCP, not that
+the server has received it. A new connection uses a new parser so old
+partial messages cannot be reused.
+
+The transport's `new(callbacks)` returns an internal connection object
+with `Connect(host, port)`, `Send(message)`, and `Disconnect()` methods.
+Callbacks are `onConnect(client)`, `onMessage(client, message)`, and
+`onClose(client, reason, failed)`. State is disconnected, connecting, or
+connected. There is one close callback per attempt. The core's public
+plugin API, game events, request tracking and authentication are later
+steps.
+
+## Test in the game
+
+Install the updated core, restart VO, and use:
+
+- `/skynetjsontest`: JSON compatibility and policy checks.
+- `/skynetframetest`: U32BE framing checks; no socket is opened.
+- `/skynetping`: connect to the updated local server at
+  `127.0.0.1:6736`, send system.ping, receive system.pong, then close.
+- `/skynetdisconnect`: cancel a pending ping or connection attempt.
+
+The ping command is temporary. It has manual cancellation but no
+application-level timeout or automatic reconnection yet. It deliberately
+does not send passwords, game data, or credentials. Nothing connects
+automatically when a player loads the plugin. Plain TCP is not encrypted;
+do not expose the development server publicly.
+
+## Developer tests
+
+Run from this repository's root with a normal Lua interpreter:
+
+```sh
+lua tests/run_json_probe.lua
+lua tests/transport_probe.lua
+lua tests/mock_vo.lua
+```
+
+The local tests use a fake native TCP socket and the actual bundled TCP,
+framer and JSON code with VO-like global restrictions. They cover
+fragmented headers/payloads, multiple frames per read, UTF-8 byte
+lengths, NUL bytes, maximum sizes, invalid frames, partial writes,
+backpressure, truncated EOF, disconnects, stale callbacks, and the
+command path. Lua 5.3 passed 10 framing checks and 14 transport checks;
+the live test in the actual game is still pending.

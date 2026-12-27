@@ -1,10 +1,11 @@
-name: JSON compatibility
+name: Core compatibility
 on:
   push:
     branches: [feature/core-foundation]
     paths:
       - 'JSON/**'
       - 'TCP/**'
+      - 'Skynet/**'
       - 'tests/**'
       - 'main.lua'
       - '.github/workflows/json-probe.yml'
@@ -12,6 +13,7 @@ on:
     paths:
       - 'JSON/**'
       - 'TCP/**'
+      - 'Skynet/**'
       - 'tests/**'
       - 'main.lua'
       - '.github/workflows/json-probe.yml'
@@ -30,8 +32,10 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y lua${{ matrix.lua }}
-      - name: Test the JSON candidate
+      - name: Test the JSON codec
         run: lua${{ matrix.lua }} tests/run_json_probe.lua
+      - name: Test U32BE framing and transport
+        run: lua${{ matrix.lua }} tests/transport_probe.lua
       - name: Test the UI-free plugin
         run: lua${{ matrix.lua }} tests/mock_vo.lua
       - name: Check out pinned JSONTestSuite corpus

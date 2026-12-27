@@ -158,10 +158,10 @@ entering each object or array. The null sentinel ensures JSON null
 does not become a missing Lua table entry.
 
 Limits are based on the current SkyNet server protocol: 65,536 bytes
-per JSON document (not including the framing newline), and at most 32
-nested containers. For now the client applies the same size limit in
-both directions; confirm that server replies fit it when building the
-transport. The adapter still accepts JSON scalar roots for testing.
+per JSON document (not including the framing bytes), and at most 32
+nested containers. The client applies the same size limit in both
+directions. The agreed U32BE wire format adds four bytes to each JSON
+payload; the server and desktop client use the same native size limit. The adapter still accepts JSON scalar roots for testing.
 The future protocol layer will require an object with an action field.
 
 Output uses these rules:

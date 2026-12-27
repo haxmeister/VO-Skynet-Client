@@ -7,15 +7,16 @@ It will not need RmlUi or IUP.
 The optional RmlUi interface lives at
 https://github.com/haxmeister/VO-Skynet-RmlUi.
 
-## Current step: test our bundled libraries
+## Current step: test the U32BE transport
 
 This branch contains our TCP library and a strict port of Lunajson
-1.2.4 that does not use metatables. The strict port passed 47 compatibility tests and all 25 policy checks
-in VO and is adopted as the JSON codec. This branch does not connect
-to any server yet.
+1.2.4 that does not use metatables. The strict port passed 47 compatibility
+tests and all 25 policy checks in VO and is adopted as the JSON codec.
+The transport uses U32BE framing, matching the updated server and desktop
+client. No connection opens automatically.
 
 Install the plugin folder in VO's plugins folder as you would other
-plugins. It must contain `main.lua`, `TCP/`, `JSON/` and `tests/`.
+plugins. It must contain `main.lua`, `TCP/`, `JSON/`, `Skynet/` and `tests/`.
 Restart VO or reload its interface.
 
 In the VO console, type:
@@ -31,10 +32,19 @@ The decoder and encoder reject invalid UTF-8, duplicate object names
 on input, invalid numbers, unsafe Lua table shapes, and overly large or
 deep messages.
 
+Run `/skynetframetest` in VO to test binary framing without a connection.
+To test live communication, start the updated local SkyNet server
+(`feature/server-foundation`, port 6736), then run `/skynetping`.
+The test sends only a public system ping and closes after a pong.
+Use `/skynetdisconnect` to cancel a pending test. The client does not
+send credentials or reconnect automatically. See [transport details](docs/transport.md).
+
 On a machine with Lua, run from the root of the repo:
 
 ```sh
 lua tests/run_json_probe.lua
+lua tests/transport_probe.lua
+lua tests/mock_vo.lua
 ```
 
 Or use `texlua tests/run_json_probe.lua` if you have TeX Live. The command
