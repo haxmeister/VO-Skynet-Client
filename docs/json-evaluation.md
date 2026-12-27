@@ -114,3 +114,26 @@ Repeat the tests against the real game before adopting the codec.
 
 Run `/skynetjsontest` in VO to test loading and basic behavior. This
 command does not connect to the server or create a new UI.
+
+### Game test (2026-12-27): diagnostic stopped early
+
+The game loaded the core plugin and reported Lua 5.1 and TCPSocket as
+a table. The new command then failed while trying to check the type of
+the unavailable setmetatable global:
+
+```text
+attempt to read from undeclared variable setmetatable
+```
+
+VO raises an error when a plugin reads an undeclared global. Even
+`type(setmetatable)` is not safe. This error came from the test command,
+not the Lunajson codec. The game has not reported the codec's load or
+test results yet.
+
+We removed the unnecessary checks for missing globals. The standalone
+test harness now also raises an error on undeclared global reads,
+instead of returning nil. That simulation remains entirely outside
+the game. Lua 5.3 passed all 33 checks and the mock plugin command
+with this stricter test harness.
+
+Repeat the command in VO to obtain the actual library results.

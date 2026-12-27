@@ -15,10 +15,6 @@ end
 local function run_probe()
     report("Lua runtime: " .. tostring(_VERSION))
     report("TCPSocket: " .. type(TCPSocket))
-    report("setmetatable: " .. type(setmetatable))
-    report("getmetatable: " .. type(getmetatable))
-    report("require: " .. type(require))
-    report("loadstring: " .. type(loadstring))
     if tcp_ok and type(tcp) == "table" and type(tcp.Connect) == "function" then
         report("Bundled TCP loads: PASS")
     else

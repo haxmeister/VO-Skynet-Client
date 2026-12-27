@@ -14,13 +14,13 @@ local load, env = restricted({
     -- VO reports a callable table; this unused table cannot open a socket.
     TCPSocket = {},
 })
-assert(env.setmetatable == nil and env.getmetatable == nil)
+assert(rawget(env, "setmetatable") == nil and rawget(env, "getmetatable") == nil)
 load("main.lua")
 assert(registered, "evaluation command was not registered")
 registered()
 local output = table.concat(messages, "\n")
 assert(output:find("Bundled TCP loads: PASS", 1, true), output)
 assert(output:find("Lunajson load: PASS", 1, true), output)
-assert(output:find("setmetatable: nil", 1, true), output)
+assert(not output:find("undeclared variable", 1, true), output)
 assert(output:match("JSON compatibility: %d+ passed, 0 failed"), output)
 print("Mock VO command, restricted module load and probe: PASS")

@@ -9,6 +9,14 @@ return function(extra)
         math = math, string = string, table = table,
     }
     for k, v in pairs(extra or {}) do env[k] = v end
+    -- VO raises an error on reads of undeclared globals, rather than
+    -- returning nil. This metatable lives only in the host test harness;
+    -- evaluated modules cannot access setmetatable or getmetatable.
+    setmetatable(env, {
+        __index = function(_, name)
+            error("attempt to read from undeclared variable " .. tostring(name), 2)
+        end,
+    })
     local function run(path)
         local chunk
         if _VERSION == "Lua 5.1" then

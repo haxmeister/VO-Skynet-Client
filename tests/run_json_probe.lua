@@ -15,10 +15,14 @@ assert(result.failed == 0, "JSON compatibility checks failed")
 
 local restricted = assert(dofile("tests/restricted_loader.lua"))
 local loader, env = restricted()
-assert(env.setmetatable == nil and env.getmetatable == nil)
+assert(rawget(env, "setmetatable") == nil and rawget(env, "getmetatable") == nil)
+for _, name in ipairs({"setmetatable", "getmetatable", "require", "loadstring"}) do
+    local ok, err = pcall(function() return env[name] end)
+    assert(not ok and tostring(err):find("undeclared variable " .. name, 1, true))
+end
 local sandbox_json = load_candidate(loader)
-assert(env.json == nil, "unexpected module global")
+assert(rawget(env, "json") == nil, "unexpected module global")
 local sandbox = probe.run(sandbox_json, function() end)
 assert(sandbox.failed == 0, "sandboxed JSON compatibility checks failed")
 assert(sandbox.warnings == result.warnings, "sandbox behavior differs")
-print("Restricted module load and compatibility (no metatables): PASS")
+print("Restricted module load and compatibility (strict globals): PASS")
