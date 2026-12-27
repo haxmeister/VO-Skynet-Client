@@ -95,3 +95,23 @@ like the previously working JSON probe. The mock game rejects any
 attempt to use plugin-relative dofile after initialization. The local
 framing, transport, and ping mock tests pass with this restriction.
 A new actual game test is required.
+
+### VO test: framing and live ping passed (2026-12-27)
+
+The next test in the real game confirmed that loading modules during
+initialization fixed the command failures. The log reported:
+
+```text
+[Skynet] U32BE framing: 10 passed, 0 failed
+[Skynet] Connecting to 127.0.0.1:6736
+[Skynet] TCP connected
+[Skynet] system.ping sent
+[Skynet] system.pong received: PASS
+[Skynet] TCP disconnected
+```
+
+This proves that the plugin can send and receive length-prefixed JSON
+through VO's native TCP API to the updated server, including NUL bytes
+in the frame header. The one-shot connection closed normally. Persistent
+connections, login, application-level timeouts, request tracking and
+public plugin events remain future steps.
