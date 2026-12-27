@@ -47,11 +47,29 @@ be a better choice. Enforce the server's message-size and depth limits
 and validate incoming and outgoing data. Do not assume a successful
 decode means the input is acceptable to SkyNet.
 
-## Test in the game
+## Game test result (2026-12-27)
 
-Install this branch in the VO plugins folder, reload the interface, and
-run `/skynetjsontest`. Report the Lua runtime, library load results,
-compatibility totals, and policy warnings. No server is needed.
+The user ran `/skynetjsontest` in Vendetta Online (VO API version 19).
+The game log reported:
 
-The actual VO runtime has **not yet been tested**. The standalone
-restricted-global test is a simulation only.
+```text
+[Skynet] Lua runtime: Lua 5.1
+[Skynet] TCPSocket: table
+[Skynet] Bundled TCP loads: PASS
+[Skynet] dkjson load: FAIL (attempt to call local 'setmetatable' (a nil value))
+```
+
+The bundled TCP module loads successfully. This is not yet a live socket
+test. The dkjson module cannot initialize in VO because the sandbox does
+not expose `setmetatable()`. The JSON compatibility tests therefore did
+not run in the game.
+
+The standalone sandbox simulation allowed metatables, so it did not
+model this part of the real game environment. Future candidates must
+work without `setmetatable()`; do not try to restore restricted
+functions in the game.
+
+**Decision:** do not use unmodified dkjson as the production SkyNet
+codec. It is retained on this development branch only as a tested
+candidate. Continue evaluating a strict codec that uses regular Lua
+tables and explicit parsing.
