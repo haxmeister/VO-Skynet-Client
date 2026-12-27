@@ -13,7 +13,7 @@ This branch contains our TCP library and a strict port of Lunajson
 1.2.4 that does not use metatables. The strict port passed 47 compatibility
 tests and all 25 policy checks in VO and is adopted as the JSON codec.
 The transport uses U32BE framing, matching the updated server and desktop
-client. No connection opens automatically.
+client. Automatic connection is off by default.
 
 Install the plugin folder in VO's plugins folder as you would other
 plugins. It must contain `main.lua`, `TCP/`, `JSON/`, `Skynet/` and `tests/`.
@@ -43,6 +43,7 @@ To test live communication, start the updated local SkyNet server
 | `/skynet server` | Shows the saved server address and port. |
 | `/skynet server set <host> <port>` | Saves the server address and port. |
 | `/skynet server reset` | Restores the default local server. |
+| `/skynet server auto [on/off]` | Shows or saves the automatic connection preference. |
 | `/skynet status` | Shows connection state and pending requests. |
 | `/skynet ping` | Sends a public system ping on the open connection. |
 | `/skynet disconnect` | Closes the connection. |
@@ -50,7 +51,7 @@ To test live communication, start the updated local SkyNet server
 Wait for the Connected message before sending a ping. You can ping
 more than once without reconnecting. On a timeout, the client closes
 the connection and reports an error. It does not send credentials
-automatically or reconnect on its own.
+automatically or retry a failed connection on its own.
 
 ### Server settings
 
@@ -70,6 +71,22 @@ is active. Settings are saved together using VO's built-in
 and are shared across characters. They do not contain credentials.
 Use `/skynet server reset` to go back to the local default. Changing
 settings does not connect or reconnect.
+
+### Automatic connection
+
+Run `/skynet server auto on` once to enable automatic connection.
+The preference is saved in the same VO configuration section
+(`skynet`, key `auto_connect_v1`). When a character enters the game,
+SkyNet makes one connection attempt to the saved server. If the
+character is already in the game when the option is enabled or the
+interface reloads, SkyNet attempts to connect then as well.
+
+Use `/skynet server auto` to check the preference and
+`/skynet server auto off` to disable it. Turning it off does not
+close an open connection. Manual disconnect stays disconnected
+until a new game session or an explicit connection request. A
+failed connection is not automatically retried. If the saved
+server address is invalid, automatic connection is skipped.
 
 The transport is still plain TCP, not TLS. Use only a trusted
 development server; never send real passwords over this connection.

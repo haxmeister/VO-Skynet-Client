@@ -31,6 +31,7 @@ return function(Transport, make_timer, emit, settings)
             state = state or (attempt and attempt.state or "disconnected"),
             connection_id = attempt and attempt.id or nil,
             host = endpoint.host, port = endpoint.port, pending = count,
+            auto_connect = settings.GetAutoConnect(),
         }
     end
 
@@ -42,12 +43,30 @@ return function(Transport, make_timer, emit, settings)
         return settings.GetServer()
     end
 
+    local function settings_changed()
+        local data = settings.GetServer()
+        data.auto_connect = settings.GetAutoConnect()
+        notify("SETTINGS", data)
+    end
+
+    function session.GetAutoConnect()
+        return settings.GetAutoConnect()
+    end
+
+    function session.SetAutoConnect(enabled)
+        if stopped then return nil, "client is shutting down" end
+        local ok, err = settings.SetAutoConnect(enabled)
+        if not ok then return nil, err end
+        settings_changed()
+        return true
+    end
+
     local function change_server(change, ...)
         if stopped then return nil, "client is shutting down" end
         if active then return nil, "Disconnect before changing server settings" end
         local ok, err = change(...)
         if not ok then return nil, err end
-        notify("SETTINGS", settings.GetServer())
+        settings_changed()
         return true
     end
 

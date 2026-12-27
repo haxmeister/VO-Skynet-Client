@@ -1,4 +1,4 @@
--- UI-free core. No connection is opened until the user asks.
+-- UI-free core. Automatic connection is opt-in.
 local json_ok, json = pcall(function()
     local decoder = dofile("JSON/lunajson/decoder.lua")
     local encoder = dofile("JSON/lunajson/encoder.lua")
@@ -69,14 +69,16 @@ end
 -- Store the core's preferences separately from optional UI plugins.
 -- Keep native calls inside functions so an unavailable gkini API cannot
 -- break module loading under VO's strict global sandbox.
-local settings, settings_warning = dofile("Skynet/settings.lua")(
+local settings, settings_warning, auto_warning = dofile("Skynet/settings.lua")(
     function(section, key, default) return gkini.ReadString(section, key, default) end,
     function(section, key, value) return gkini.WriteString(section, key, value) end)
 if settings_warning then report_error(settings_warning) end
+if auto_warning then report_error(auto_warning) end
 
--- A persistent development session. No credentials or automatic
--- reconnects yet. All modules are loaded during initialization.
+-- A persistent development session. No credentials or retry loop.
+-- All modules are loaded during initialization.
 local session
+local in_game, auto_attempted, unloading, initialized = false, false, false, false
 local function emit(name, data)
     if name == "SKYNET_CLIENT_STATE" then
         if data.state == "connecting" then
@@ -106,6 +108,39 @@ if transport_ok then
     if ok then session = result else report_error("Session load failed: " .. tostring(result)) end
 else
     report_error("Transport load failed: " .. tostring(transport))
+end
+
+-- The login event is authoritative. This guarded query also handles
+-- an interface reload while a character is already in the game.
+local function already_in_game()
+    local ok, result = pcall(function()
+        local connected = IsConnected()
+        if connected ~= true and connected ~= 1 then return false end
+        local character = GetCharacterID()
+        return type(character) == "number" and character > 0
+    end)
+    return ok and result == true
+end
+
+local function maybe_auto_connect()
+    if not session or not initialized or unloading or not in_game or auto_attempted
+        or not settings.CanAutoConnect() then return end
+    auto_attempted = true
+    if session.Status().state ~= "disconnected" then return end
+    local ok, err = session.Connect()
+    if not ok then report_error("Automatic connection failed: " .. tostring(err)) end
+end
+
+local function set_auto_connect(enabled)
+    local was_enabled = settings.GetAutoConnect()
+    local ok, err = session.SetAutoConnect(enabled)
+    if not ok then return nil, err end
+    if enabled and not was_enabled then
+        auto_attempted = false
+        if not in_game then in_game = already_in_game() end
+        maybe_auto_connect()
+    end
+    return true
 end
 
 local function ready()
@@ -143,6 +178,10 @@ local function show_server()
     report("Server: " .. server.host .. ":" .. server.port)
 end
 
+local function show_auto_connect()
+    report("Automatic connection: " .. (settings.GetAutoConnect() and "on" or "off"))
+end
+
 local function server_command(args)
     if not args[2] then
         show_server()
@@ -150,14 +189,26 @@ local function server_command(args)
     end
     local action = string.lower(args[2])
     local ok, err
-    if action == "set" and args[3] and args[4] and not args[5] then
+    if action == "auto" then
+        local mode = args[3] and string.lower(args[3])
+        if not mode then show_auto_connect(); return end
+        if args[4] or (mode ~= "on" and mode ~= "off") then
+            report_error("Usage: /skynet server auto [on | off]")
+            return
+        end
+        if not ready() then return end
+        ok, err = set_auto_connect(mode == "on")
+        if not ok then report_error(err); return end
+        show_auto_connect()
+        return
+    elseif action == "set" and args[3] and args[4] and not args[5] then
         if not ready() then return end
         ok, err = session.SetServer(args[3], args[4])
     elseif action == "reset" and not args[3] then
         if not ready() then return end
         ok, err = session.ResetServer()
     else
-        report_error("Usage: /skynet server [set <host> <port> | reset]")
+        report_error("Usage: /skynet server [set <host> <port> | reset | auto [on | off]]")
         return
     end
     if not ok then report_error(err); return end
@@ -169,6 +220,7 @@ local function help()
     report("/skynet server - Show server settings")
     report("/skynet server set <host> <port> - Save a new server")
     report("/skynet server reset - Restore the default server")
+    report("/skynet server auto [on | off] - Automatic connection preference")
     report("/skynet connect - Connect to the server")
     report("/skynet disconnect - Close the connection")
     report("/skynet status - Show connection status")
@@ -218,13 +270,23 @@ end)
 if session then
     local lifecycle = {}
     function lifecycle:UNLOAD_INTERFACE()
+        unloading, in_game = true, false
         session.Stop()
     end
     function lifecycle:PLAYER_LOGGED_OUT()
+        in_game, auto_attempted = false, false
         session.Disconnect()
+    end
+    lifecycle.SERVER_DISCONNECTED = lifecycle.PLAYER_LOGGED_OUT
+    function lifecycle:PLAYER_ENTERED_GAME()
+        if unloading then return end
+        if not in_game then in_game, auto_attempted = true, false end
+        maybe_auto_connect()
     end
     RegisterEvent(lifecycle, "UNLOAD_INTERFACE")
     RegisterEvent(lifecycle, "PLAYER_LOGGED_OUT")
+    RegisterEvent(lifecycle, "SERVER_DISCONNECTED")
+    RegisterEvent(lifecycle, "PLAYER_ENTERED_GAME")
 
     local api = {
         version = 1,
@@ -232,6 +294,7 @@ if session then
         Status = session.Status, Request = session.Request,
         GetServer = session.GetServer, SetServer = session.SetServer,
         ResetServer = session.ResetServer,
+        GetAutoConnect = session.GetAutoConnect, SetAutoConnect = set_auto_connect,
         Print = report, PrintError = report_error,
     }
     -- declare is used by VO plugins to publish shared globals. Older
@@ -243,4 +306,7 @@ if session then
     else
         report_error("Could not publish SkynetClient API")
     end
+    initialized = true
+    if not in_game and not unloading then in_game = already_in_game() end
+    maybe_auto_connect()
 end

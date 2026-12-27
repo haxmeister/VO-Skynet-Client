@@ -22,14 +22,16 @@ its functions; they do not take a self argument.
 | `SkynetClient.GetServer()` | A new table with the saved host and port |
 | `SkynetClient.SetServer(host, port)` | true if saved, or nil and an error if rejected |
 | `SkynetClient.ResetServer()` | true if the default server was saved, or nil and an error |
+| `SkynetClient.GetAutoConnect()` | Boolean saved automatic connection preference |
+| `SkynetClient.SetAutoConnect(enabled)` | true if the boolean was saved, or nil and an error |
 | `SkynetClient.Request(message, reply_action)` | A local request ID, or nil and an error if rejected |
 | `SkynetClient.Print(message)` | Prints an orange label and white text |
 | `SkynetClient.PrintError(message)` | Prints an orange label and red text |
 
 A successful Connect return does not mean the socket is connected
 yet. Wait for the connected state. Both connecting and connected
-attempts can be canceled. No connection is opened on plugin load.
-Logout and interface unload close the socket.
+attempts can be canceled. Automatic connection is off by default.
+Logout, game server disconnect and interface unload close the socket.
 
 Settings use VO's built-in gkini configuration API. A host and port
 are saved together under section `skynet`, key `server_v1`.
@@ -41,6 +43,17 @@ setting uses the default; an unreadable or invalid value also reports
 an error. Failed saves leave the live endpoint unchanged. When connected
 or connecting, Status describes the endpoint of that attempt; when
 disconnected it describes the configured endpoint. No passwords are stored.
+
+The automatic connection preference is stored independently in
+`auto_connect_v1`. Enabling it makes one attempt if already in the
+game, otherwise when VO raises `PLAYER_ENTERED_GAME`. A guarded
+`IsConnected()` and `GetCharacterID()` check handles interface reloads
+while playing. The READY event precedes automatic connection. The
+client never retries a failed automatic connection, and a manual
+disconnect is respected until a new game session or an explicit
+connection request. Disabling automatic connection does not disconnect.
+If the stored endpoint cannot be read or validated, the core skips
+automatic connection even if the preference is on.
 
 Example request, once connected:
 
@@ -76,8 +89,8 @@ be treated as read-only, including nested message tables.
 | Event | Data fields |
 | --- | --- |
 | `SKYNET_CLIENT_READY` | version |
-| `SKYNET_CLIENT_SETTINGS` | host, port after a successful save |
-| `SKYNET_CLIENT_STATE` | state, connection_id, host, port, pending; reason and failed on disconnect |
+| `SKYNET_CLIENT_SETTINGS` | host, port, auto_connect after a successful save |
+| `SKYNET_CLIENT_STATE` | state, connection_id, host, port, pending, auto_connect; reason and failed on disconnect |
 | `SKYNET_CLIENT_MESSAGE` | connection_id, action, message (decoded server object) |
 | `SKYNET_CLIENT_REQUEST_RESULT` | connection_id, request_id, action, reply_action, received, message when received or reason on failure |
 

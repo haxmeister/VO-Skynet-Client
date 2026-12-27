@@ -4,6 +4,7 @@ local registered, listeners, events, timers = {}, {}, {}, {}
 local socket_api, sockets = dofile("tests/mock_tcp_socket.lua")()
 local messages = {}
 local saved, write_mode, writes = {}, nil, 0
+local game_connected, character = false, 0
 local env
 local load, globals = restricted({
     print = function(message)
@@ -11,12 +12,12 @@ local load, globals = restricted({
     end,
     gkini = {
         ReadString = function(section, key, default)
-            assert(section == "skynet" and key == "server_v1")
+            assert(section == "skynet" and (key == "server_v1" or key == "auto_connect_v1"))
             if write_mode == "read_error" then error("read failed") end
             return saved[key] or default
         end,
         WriteString = function(section, key, value)
-            assert(section == "skynet" and key == "server_v1")
+            assert(section == "skynet" and (key == "server_v1" or key == "auto_connect_v1"))
             writes = writes + 1
             if write_mode == "fail" then return false end
             if write_mode == "throw" then error("write failed") end
@@ -24,6 +25,8 @@ local load, globals = restricted({
             -- VO normally returns nil on success.
         end,
     },
+    IsConnected = function() return game_connected end,
+    GetCharacterID = function() return character end,
     RegisterUserCommand = function(name, callback)
         assert(type(callback) == "function" and not registered[name])
         registered[name] = callback
@@ -291,14 +294,15 @@ print("Chat text control-byte escaping: PASS")
 
 -- Start a fresh core in the same game configuration store, as if the
 -- interface were reloaded. It must read the saved endpoint at startup.
-local function reload()
+local function reload(expect_connection)
     registered, listeners, events, timers = {}, {}, {}, {}
     env.dofile = load
     local count, old_writes = #sockets, writes
     load("main.lua")
     env.dofile = function() error("late dofile") end
     api = assert(rawget(env, "SkynetClient"))
-    assert(#sockets == count and #timers == 0 and writes == old_writes)
+    assert(#sockets == count + (expect_connection and 1 or 0))
+    assert(#timers == (expect_connection and 1 or 0) and writes == old_writes)
 end
 reload()
 assert(api.SetServer("test.example.net", 9876))
@@ -325,6 +329,92 @@ env.ProcessEvent("UNLOAD_INTERFACE", {})
 write_mode = "read_error"
 reload()
 assert(api.Status().host == "127.0.0.1" and api.Status().port == 6736)
-assert(messages[#messages] == orange .. red .. " Could not read saved server settings; using defaults" .. white)
+assert(messages[#messages-1] == orange .. red .. " Could not read saved server settings; using defaults" .. white)
+assert(messages[#messages] == orange .. red .. " Invalid or unreadable automatic connection setting; using off" .. white)
 env.ProcessEvent("UNLOAD_INTERFACE", {})
 print("Saved endpoint reload, configured socket destination, reset and recovery: PASS")
+
+-- Automatic connection is an independent opt-in, persisted across reloads.
+write_mode, saved.server_v1 = nil, "127.0.0.1:6736"
+reload()
+local count_before = #sockets
+assert(api.GetAutoConnect() == false)
+command("server", "auto")
+assert(messages[#messages] == orange .. white .. " Automatic connection: off" .. white)
+game_connected, character = true, 123
+env.ProcessEvent("PLAYER_ENTERED_GAME", {})
+assert(#sockets == count_before)
+command("server", "auto", "maybe")
+assert(messages[#messages] == orange .. red .. " Usage: /skynet server auto [on | off]" .. white)
+assert(not api.SetAutoConnect("1"))
+write_mode = "fail"
+assert(not api.SetAutoConnect(true) and not api.GetAutoConnect())
+write_mode = "ignore"
+assert(not api.SetAutoConnect(true) and not api.GetAutoConnect())
+write_mode = nil
+command("server", "auto", "on")
+assert(api.GetAutoConnect() and saved.auto_connect_v1 == "1")
+assert(api.Status().auto_connect and last("SETTINGS").auto_connect)
+assert(#sockets == count_before+1 and api.Status().state == "connecting")
+local automatic = sockets[#sockets]
+assert(automatic.host == "127.0.0.1" and automatic.port == 6736)
+env.ProcessEvent("PLAYER_ENTERED_GAME", {}) -- duplicate
+assert(#sockets == count_before+1)
+automatic:ready()
+command("disconnect")
+assert(automatic.disconnects == 1)
+env.ProcessEvent("PLAYER_ENTERED_GAME", {})
+command("server", "auto", "on")
+assert(#sockets == count_before+1, "manual disconnect must not retry")
+game_connected, character = false, 0
+env.ProcessEvent("PLAYER_LOGGED_OUT", {})
+env.ProcessEvent("UNLOAD_INTERFACE", {})
+reload()
+assert(api.GetAutoConnect() and api.Status().state == "disconnected")
+game_connected, character = true, 321
+env.ProcessEvent("PLAYER_ENTERED_GAME", {})
+assert(#sockets == count_before+2)
+timers[#timers]:fire()
+assert(api.Status().state == "disconnected")
+env.ProcessEvent("PLAYER_ENTERED_GAME", {})
+assert(#sockets == count_before+2, "failed connection must not retry")
+env.ProcessEvent("UNLOAD_INTERFACE", {})
+-- A reload while already in the game uses the guarded native state query.
+reload(true)
+local after_reload = sockets[#sockets]
+assert(api.Status().state == "connecting")
+assert(last("STATE").state == "connecting" and events[1].name == "SKYNET_CLIENT_READY")
+after_reload:ready()
+command("server", "auto", "off")
+assert(not api.GetAutoConnect() and saved.auto_connect_v1 == "0")
+assert(api.Status().state == "connected", "turning off does not disconnect")
+env.ProcessEvent("SERVER_DISCONNECTED", {})
+assert(after_reload.disconnects == 1 and api.Status().state == "disconnected")
+game_connected, character = false, 0
+env.ProcessEvent("UNLOAD_INTERFACE", {})
+reload()
+assert(not api.GetAutoConnect())
+assert(api.SetAutoConnect(true))
+assert(api.Status().state == "disconnected", "no automatic connection at login screen")
+assert(api.SetServer("other.example.net", 9876))
+assert(api.GetAutoConnect(), "server changes must not change automatic preference")
+env.ProcessEvent("UNLOAD_INTERFACE", {})
+reload()
+game_connected, character = true, 123
+env.ProcessEvent("PLAYER_ENTERED_GAME", {})
+local new_endpoint = sockets[#sockets]
+assert(new_endpoint.host == "other.example.net" and new_endpoint.port == 9876)
+env.ProcessEvent("UNLOAD_INTERFACE", {})
+assert(new_endpoint.disconnects == 1)
+assert(not api.SetAutoConnect(false), "unloaded core cannot change preferences")
+-- An enabled setting must not override a corrupt server address.
+saved.server_v1 = "bad endpoint"
+reload()
+env.ProcessEvent("PLAYER_ENTERED_GAME", {})
+assert(api.GetAutoConnect() and api.Status().state == "disconnected")
+env.ProcessEvent("UNLOAD_INTERFACE", {})
+saved.server_v1, saved.auto_connect_v1 = "127.0.0.1:6736", "yes"
+reload()
+assert(not api.GetAutoConnect() and api.Status().state == "disconnected")
+env.ProcessEvent("UNLOAD_INTERFACE", {})
+print("Automatic connection opt-in, reload, login, logout, failure and manual disconnect: PASS")

@@ -58,6 +58,7 @@ Install the updated core, restart VO, and use:
 - `/skynet server`: show the saved server address and port.
 - `/skynet server set <host> <port>`: change and save the destination while disconnected.
 - `/skynet server reset`: restore the default `127.0.0.1:6736`.
+- `/skynet server auto [on | off]`: view or save the automatic connection preference.
 - `/skynet connect`: connect to the saved server.
 - `/skynet status`: show the connection state and pending requests.
 - `/skynet ping`: send system.ping and receive system.pong on the existing
@@ -68,7 +69,8 @@ The current session has 10-second connection and request timeouts.
 The connection closes on a request timeout to prevent confusion with
 late replies. Connection attempts and requests are never retried
 by the core. No credentials are sent automatically. Nothing connects
-automatically when a player loads the plugin. Plain TCP is not encrypted;
+automatically when a player loads the plugin unless automatic connection
+is enabled and the player is in the game. Plain TCP is not encrypted;
 do not expose the development server publicly. Use the saved address
 of a trusted development server; remote authentication is not ready.
 
