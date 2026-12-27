@@ -8,6 +8,17 @@ end)
 local tcp_ok, tcp = pcall(dofile, "TCP/client.lua")
 local probe_ok, probe = pcall(dofile, "tests/json_probe.lua")
 
+-- VO resolves plugin-relative files during initialization. Retain all
+-- module handles here instead of loading files in later game callbacks.
+local frame_ok, framer = pcall(dofile, "Skynet/u32be.lua")
+local frame_probe_ok, frame_probe = pcall(dofile, "tests/frame_probe.lua")
+local transport_ok, transport = pcall(function()
+    if not tcp_ok or not json_ok or not frame_ok then
+        error("dependency load failed")
+    end
+    return dofile("Skynet/transport.lua")(tcp, json, framer)
+end)
+
 local function report(message)
     print("[Skynet] " .. tostring(message))
 end
@@ -35,9 +46,15 @@ end
 
 RegisterUserCommand("skynetjsontest", run_probe)
 RegisterUserCommand("skynetframetest", function()
-    local ok, err = pcall(function()
-        dofile("tests/frame_probe.lua").run(dofile("Skynet/u32be.lua"), report)
-    end)
+    if not frame_ok then
+        report("U32BE load: FAIL (" .. tostring(framer) .. ")")
+        return
+    end
+    if not frame_probe_ok then
+        report("Framing probe load: FAIL (" .. tostring(frame_probe) .. ")")
+        return
+    end
+    local ok, err = pcall(frame_probe.run, framer, report)
     if not ok then report("Framing probe failed: " .. tostring(err)) end
 end)
 
@@ -54,10 +71,14 @@ local function run_ping()
         report("Dependency load failed; run /skynetjsontest")
         return
     end
-    local ok, transport = pcall(function()
-        return dofile("Skynet/transport.lua")(tcp, json, dofile("Skynet/u32be.lua"))
-    end)
-    if not ok then report("Transport load failed: " .. tostring(transport)); return end
+    if not frame_ok then
+        report("U32BE load failed; run /skynetframetest")
+        return
+    end
+    if not transport_ok then
+        report("Transport load failed: " .. tostring(transport))
+        return
+    end
     local pong = false
     ping = transport.new({
         onConnect = function(client)

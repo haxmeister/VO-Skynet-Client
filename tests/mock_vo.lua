@@ -17,6 +17,11 @@ local load, env = restricted({
 })
 assert(rawget(env, "setmetatable") == nil and rawget(env, "getmetatable") == nil)
 load("main.lua")
+-- VO resolves relative plugin files while main.lua is loading, not
+-- necessarily while a later slash command/socket callback is running.
+env.dofile = function(path)
+    error("plugin-relative dofile outside initialization: " .. path)
+end
 assert(registered.skynetjsontest and registered.skynetframetest and registered.skynetping and registered.skynetdisconnect)
 assert(#sockets == 0, "plugin opened a socket at load time")
 registered.skynetjsontest()

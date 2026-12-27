@@ -82,3 +82,16 @@ also passed the JSON regression tests and mocked commands. The
 passed all 1,690 server and 447 headless desktop tests. The RmlUi
 view test was skipped because that library was not installed. The live
 transport test in the actual game is still pending.
+
+### VO test: deferred module load failed
+
+The game loaded the updated plugin and registered both commands. The
+framing and ping commands then reported that their plugin-relative Lua
+files could not be opened. The files are present in the Git tree.
+This suggests relative file resolution is tied to initialization rather
+than later command callbacks. To avoid that dependency, all modules and
+test probes are now loaded and retained while `main.lua` initializes,
+like the previously working JSON probe. The mock game rejects any
+attempt to use plugin-relative dofile after initialization. The local
+framing, transport, and ping mock tests pass with this restriction.
+A new actual game test is required.
