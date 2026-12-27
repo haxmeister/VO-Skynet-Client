@@ -185,7 +185,7 @@ reject duplicate names or use our limits.
 
 ### Strict port tests
 
-Lua 5.3: 47 compatibility checks passed, 0 failures; all 25 policy
+Lua 5.3 and 5.4: 47 compatibility checks passed, 0 failures; all 25 policy
 checks passed (0 warnings). The strict global mock also passed.
 The strict port still needs a fresh test in the actual game.
 
@@ -196,6 +196,14 @@ invalid documents to be rejected, and the two otherwise valid documents
 with duplicate keys to be rejected by SkyNet policy. The 35
 implementation-defined cases are reported separately. This corpus is
 host-only and is not installed by players.
+
+[CI results](https://github.com/haxmeister/VO-Skynet-Client/actions/runs/52169268508):
+Lua 5.1 and 5.4 both passed the 47 compatibility checks, all 25 policy
+checks, and the restricted loader and mock game command. JSONTestSuite
+had zero failures in each runtime: 93 valid cases, 188 invalid cases,
+and two intentional duplicate-key policy exceptions all behaved as
+expected. Of the 35 implementation-defined cases, five were accepted
+and 30 rejected in each runtime.
 
 References:
 - [RFC 8259: JSON](https://www.rfc-editor.org/rfc/rfc8259.html)
