@@ -75,5 +75,10 @@ framer and JSON code with VO-like global restrictions. They cover
 fragmented headers/payloads, multiple frames per read, UTF-8 byte
 lengths, NUL bytes, maximum sizes, invalid frames, partial writes,
 backpressure, truncated EOF, disconnects, stale callbacks, and the
-command path. Lua 5.3 passed 10 framing checks and 14 transport checks;
-the live test in the actual game is still pending.
+command path. Lua 5.1, 5.3 and 5.4 passed all 10 framing checks and 14 transport
+checks. [Client CI](https://github.com/haxmeister/VO-Skynet-Client/actions/runs/52170833435)
+also passed the JSON regression tests and mocked commands. The
+[server and desktop CI](https://github.com/haxmeister/VO-Skynet-Server/actions/runs/52170483981)
+passed all 1,690 server and 447 headless desktop tests. The RmlUi
+view test was skipped because that library was not installed. The live
+transport test in the actual game is still pending.
