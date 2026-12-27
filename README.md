@@ -7,7 +7,7 @@ It will not need RmlUi or IUP.
 The optional RmlUi interface lives at
 https://github.com/haxmeister/VO-Skynet-RmlUi.
 
-## Current step: persistent connection
+## Current step: persistent connection and settings
 
 This branch contains our TCP library and a strict port of Lunajson
 1.2.4 that does not use metatables. The strict port passed 47 compatibility
@@ -39,7 +39,10 @@ To test live communication, start the updated local SkyNet server
 | Command | What it does |
 | --- | --- |
 | `/skynet help` | Shows the available commands. |
-| `/skynet connect` | Opens a connection to the local server. |
+| `/skynet connect` | Opens a connection to the saved server. |
+| `/skynet server` | Shows the saved server address and port. |
+| `/skynet server set <host> <port>` | Saves the server address and port. |
+| `/skynet server reset` | Restores the default local server. |
 | `/skynet status` | Shows connection state and pending requests. |
 | `/skynet ping` | Sends a public system ping on the open connection. |
 | `/skynet disconnect` | Closes the connection. |
@@ -48,6 +51,28 @@ Wait for the Connected message before sending a ping. You can ping
 more than once without reconnecting. On a timeout, the client closes
 the connection and reports an error. It does not send credentials
 automatically or reconnect on its own.
+
+### Server settings
+
+The default address is `127.0.0.1:6736`. Change it without editing
+the plugin:
+
+```text
+/skynet server set 127.0.0.1 6737
+/skynet server
+```
+
+Use the address and port of your own development server. IPv4
+addresses and host names are accepted. Disconnect first if a connection
+is active. Settings are saved together using VO's built-in
+`gkini.ReadString` and `gkini.WriteString` configuration API
+(section `skynet`, key `server_v1`). They load when the core starts
+and are shared across characters. They do not contain credentials.
+Use `/skynet server reset` to go back to the local default. Changing
+settings does not connect or reconnect.
+
+The transport is still plain TCP, not TLS. Use only a trusted
+development server; never send real passwords over this connection.
 
 Chat messages have an orange [Skynet] label, white normal text, and red
 error text. This uses VO's existing chat window, not RmlUi or IUP.

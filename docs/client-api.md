@@ -4,8 +4,8 @@ The core plugin owns the connection. An optional IUP or RmlUi plugin
 can use its Lua functions and listen for game events. It does not
 need to open its own socket or load the bundled libraries.
 
-This is a local development API. It connects to `127.0.0.1:6736`
-using plain TCP and U32BE frames. Login and character selection
+This is a development API. It connects to the saved server using
+plain TCP and U32BE frames. The default is `127.0.0.1:6736`. Login and character selection
 are not wired to game commands yet. Do not send real passwords.
 
 ## Functions
@@ -19,6 +19,9 @@ its functions; they do not take a self argument.
 | `SkynetClient.Connect()` | true if an attempt started, or nil and an error if rejected |
 | `SkynetClient.Disconnect()` | true, or nil and an error if there is no connection |
 | `SkynetClient.Status()` | A new table with the connection state, connection ID (if active), host, port and pending request count |
+| `SkynetClient.GetServer()` | A new table with the saved host and port |
+| `SkynetClient.SetServer(host, port)` | true if saved, or nil and an error if rejected |
+| `SkynetClient.ResetServer()` | true if the default server was saved, or nil and an error |
 | `SkynetClient.Request(message, reply_action)` | A local request ID, or nil and an error if rejected |
 | `SkynetClient.Print(message)` | Prints an orange label and white text |
 | `SkynetClient.PrintError(message)` | Prints an orange label and red text |
@@ -27,6 +30,17 @@ A successful Connect return does not mean the socket is connected
 yet. Wait for the connected state. Both connecting and connected
 attempts can be canceled. No connection is opened on plugin load.
 Logout and interface unload close the socket.
+
+Settings use VO's built-in gkini configuration API. A host and port
+are saved together under section `skynet`, key `server_v1`.
+Accept a DNS host name or IPv4 address and an integer port from
+1 to 65535. The port may also be a decimal string. Disconnect before
+changing settings. A successful change updates the saved endpoint and
+emits a SETTINGS event, but does not automatically connect. A missing
+setting uses the default; an unreadable or invalid value also reports
+an error. Failed saves leave the live endpoint unchanged. When connected
+or connecting, Status describes the endpoint of that attempt; when
+disconnected it describes the configured endpoint. No passwords are stored.
 
 Example request, once connected:
 
@@ -62,6 +76,7 @@ be treated as read-only, including nested message tables.
 | Event | Data fields |
 | --- | --- |
 | `SKYNET_CLIENT_READY` | version |
+| `SKYNET_CLIENT_SETTINGS` | host, port after a successful save |
 | `SKYNET_CLIENT_STATE` | state, connection_id, host, port, pending; reason and failed on disconnect |
 | `SKYNET_CLIENT_MESSAGE` | connection_id, action, message (decoded server object) |
 | `SKYNET_CLIENT_REQUEST_RESULT` | connection_id, request_id, action, reply_action, received, message when received or reason on failure |

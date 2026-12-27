@@ -66,7 +66,15 @@ local function run_frame_probe()
 end
 
 
--- A persistent, local development session. No credentials or automatic
+-- Store the core's preferences separately from optional UI plugins.
+-- Keep native calls inside functions so an unavailable gkini API cannot
+-- break module loading under VO's strict global sandbox.
+local settings, settings_warning = dofile("Skynet/settings.lua")(
+    function(section, key, default) return gkini.ReadString(section, key, default) end,
+    function(section, key, value) return gkini.WriteString(section, key, value) end)
+if settings_warning then report_error(settings_warning) end
+
+-- A persistent development session. No credentials or automatic
 -- reconnects yet. All modules are loaded during initialization.
 local session
 local function emit(name, data)
@@ -93,7 +101,7 @@ end
 
 if transport_ok then
     local ok, result = pcall(function()
-        return dofile("Skynet/session.lua")(transport, function() return Timer() end, emit)
+        return dofile("Skynet/session.lua")(transport, function() return Timer() end, emit, settings)
     end)
     if ok then session = result else report_error("Session load failed: " .. tostring(result)) end
 else
@@ -130,7 +138,37 @@ local function ping()
     if not id then report_error("Ping failed: " .. tostring(err)) end
 end
 
+local function show_server()
+    local server = settings.GetServer()
+    report("Server: " .. server.host .. ":" .. server.port)
+end
+
+local function server_command(args)
+    if not args[2] then
+        show_server()
+        return
+    end
+    local action = string.lower(args[2])
+    local ok, err
+    if action == "set" and args[3] and args[4] and not args[5] then
+        if not ready() then return end
+        ok, err = session.SetServer(args[3], args[4])
+    elseif action == "reset" and not args[3] then
+        if not ready() then return end
+        ok, err = session.ResetServer()
+    else
+        report_error("Usage: /skynet server [set <host> <port> | reset]")
+        return
+    end
+    if not ok then report_error(err); return end
+    local server = settings.GetServer()
+    report("Saved server: " .. server.host .. ":" .. server.port)
+end
+
 local function help()
+    report("/skynet server - Show server settings")
+    report("/skynet server set <host> <port> - Save a new server")
+    report("/skynet server reset - Restore the default server")
     report("/skynet connect - Connect to the server")
     report("/skynet disconnect - Close the connection")
     report("/skynet status - Show connection status")
@@ -154,6 +192,10 @@ RegisterUserCommand("skynet", function(_, args)
         return
     end
     local name = string.lower(args[1])
+    if name == "server" then
+        server_command(args)
+        return
+    end
     if name == "test" then
         local test = args[2] and tests[string.lower(args[2])]
         if not test or args[3] ~= nil then
@@ -188,6 +230,8 @@ if session then
         version = 1,
         Connect = session.Connect, Disconnect = session.Disconnect,
         Status = session.Status, Request = session.Request,
+        GetServer = session.GetServer, SetServer = session.SetServer,
+        ResetServer = session.ResetServer,
         Print = report, PrintError = report_error,
     }
     -- declare is used by VO plugins to publish shared globals. Older

@@ -3,11 +3,27 @@ local restricted = assert(dofile("tests/restricted_loader.lua"))
 local registered, listeners, events, timers = {}, {}, {}, {}
 local socket_api, sockets = dofile("tests/mock_tcp_socket.lua")()
 local messages = {}
+local saved, write_mode, writes = {}, nil, 0
 local env
 local load, globals = restricted({
     print = function(message)
         messages[#messages + 1] = tostring(message)
     end,
+    gkini = {
+        ReadString = function(section, key, default)
+            assert(section == "skynet" and key == "server_v1")
+            if write_mode == "read_error" then error("read failed") end
+            return saved[key] or default
+        end,
+        WriteString = function(section, key, value)
+            assert(section == "skynet" and key == "server_v1")
+            writes = writes + 1
+            if write_mode == "fail" then return false end
+            if write_mode == "throw" then error("write failed") end
+            if write_mode ~= "ignore" then saved[key] = value end
+            -- VO normally returns nil on success.
+        end,
+    },
     RegisterUserCommand = function(name, callback)
         assert(type(callback) == "function" and not registered[name])
         registered[name] = callback
@@ -53,7 +69,7 @@ for name in pairs(registered) do assert(name == "skynet", "unexpected command: "
 local function command(...)
     registered.skynet("skynet", {...})
 end
-assert(#sockets == 0 and #timers == 0, "plugin opened a socket or timer at load time")
+assert(#sockets == 0 and #timers == 0 and writes == 0, "unexpected side effects at load time")
 command("test", "json")
 command("test", "framing")
 assert(#sockets == 0 and #timers == 0, "probe opened a socket or timer")
@@ -96,7 +112,41 @@ command("STATUS")
 assert(messages[#messages] == orange .. white
     .. " disconnected (127.0.0.1:6736), pending requests: 0" .. white)
 assert(#sockets == 0 and #timers == 0)
-print("Mock VO module load, command dispatch, probes and exact chat colors: PASS")
+command("server")
+assert(messages[#messages] == orange .. white .. " Server: 127.0.0.1:6736" .. white)
+assert(writes == 0)
+command("server", "set", "example.net", "6789")
+assert(messages[#messages] == orange .. white .. " Saved server: example.net:6789" .. white)
+assert(saved.server_v1 == "example.net:6789" and writes == 1)
+assert(api.GetServer().host == "example.net" and api.Status().port == 6789)
+assert(events[#events].name == "SKYNET_CLIENT_SETTINGS" and events[#events].data.port == 6789)
+local copy = api.GetServer()
+copy.host = "bad"
+assert(api.GetServer().host == "example.net")
+-- Invalid input, missing arguments, failed or ignored writes leave the
+-- previous saved destination and live settings alone.
+for _, input in ipairs({
+    {"https://example.net", "80"}, {"bad host", "80"}, {"a..b", "80"},
+    {"256.1.1.1", "80"}, {"127.0.0.01", "80"}, {"-host", "80"},
+    {"example.net", "0"}, {"example.net", "65536"}, {"example.net", "1e3"},
+    {"example.net", "12.5"}, {"example.net", "-1"}, {"example.net", ""},
+}) do
+    assert(not api.SetServer(input[1], input[2]))
+end
+command("server", "set", "example.net")
+assert(writes == 1)
+for _, mode in ipairs({"fail", "throw", "ignore"}) do
+    write_mode = mode
+    assert(not api.SetServer("other.example.net", 8080))
+    assert(api.GetServer().host == "example.net")
+    assert(saved.server_v1 == "example.net:6789")
+end
+write_mode = nil
+command("server", "reset")
+assert(api.GetServer().host == "127.0.0.1" and api.GetServer().port == 6736)
+assert(saved.server_v1 == "127.0.0.1:6736")
+assert(#sockets == 0 and #timers == 0)
+print("Mock VO module load, command dispatch, probes, settings and exact chat colors: PASS")
 
 local function wire(payload)
     return string.char(0,0,0,#payload) .. payload
@@ -117,6 +167,9 @@ end
 command("connect")
 assert(#sockets == 1 and sockets[1].host == "127.0.0.1" and sockets[1].port == 6736)
 assert(api.Status().state == "connecting" and last("STATE").state == "connecting")
+local before_writes = writes
+assert(not api.SetServer("example.net", 9000))
+assert(writes == before_writes and api.Status().host == "127.0.0.1")
 assert(timers[1].ms == 10000 and not timers[1].killed)
 command("connect")
 assert(#sockets == 1)
@@ -124,6 +177,9 @@ local first = sockets[1]
 first:ready()
 assert(api.Status().state == "connected" and timers[1].killed)
 assert(messages[#messages] == orange .. white .. " Connected" .. white)
+command("server", "reset")
+assert(messages[#messages] == orange .. red .. " Disconnect before changing server settings" .. white)
+assert(writes == before_writes)
 timers[1]:fire()
 assert(api.Status().state == "connected")
 command("ping")
@@ -232,3 +288,43 @@ formatter.error("error\r\t")
 assert(lines[1] == orange .. white .. " one  FF0001two " .. white)
 assert(lines[2] == orange .. red .. " error  " .. white)
 print("Chat text control-byte escaping: PASS")
+
+-- Start a fresh core in the same game configuration store, as if the
+-- interface were reloaded. It must read the saved endpoint at startup.
+local function reload()
+    registered, listeners, events, timers = {}, {}, {}, {}
+    env.dofile = load
+    local count, old_writes = #sockets, writes
+    load("main.lua")
+    env.dofile = function() error("late dofile") end
+    api = assert(rawget(env, "SkynetClient"))
+    assert(#sockets == count and #timers == 0 and writes == old_writes)
+end
+reload()
+assert(api.SetServer("test.example.net", 9876))
+env.ProcessEvent("UNLOAD_INTERFACE", {})
+reload()
+assert(api.Status().host == "test.example.net" and api.Status().port == 9876)
+command("connect")
+local configured = sockets[#sockets]
+assert(configured.host == "test.example.net" and configured.port == 9876)
+assert(last("STATE").host == configured.host and last("STATE").port == configured.port)
+command("disconnect")
+assert(configured.disconnects == 1)
+assert(api.ResetServer())
+env.ProcessEvent("UNLOAD_INTERFACE", {})
+reload()
+assert(api.Status().host == "127.0.0.1" and api.Status().port == 6736)
+env.ProcessEvent("UNLOAD_INTERFACE", {})
+saved.server_v1 = "bad config"
+reload()
+assert(api.Status().host == "127.0.0.1" and api.Status().port == 6736)
+assert(saved.server_v1 == "bad config")
+assert(messages[#messages] == orange .. red .. " Invalid saved server settings; using defaults" .. white)
+env.ProcessEvent("UNLOAD_INTERFACE", {})
+write_mode = "read_error"
+reload()
+assert(api.Status().host == "127.0.0.1" and api.Status().port == 6736)
+assert(messages[#messages] == orange .. red .. " Could not read saved server settings; using defaults" .. white)
+env.ProcessEvent("UNLOAD_INTERFACE", {})
+print("Saved endpoint reload, configured socket destination, reset and recovery: PASS")

@@ -30,6 +30,7 @@ compatible. See the [server API reference](https://github.com/haxmeister/VO-Skyn
   the framer to TCP, and reports connection, message and close events.
   It closes on malformed incoming messages, framing errors, or broken
   connections. EOF in the middle of a frame is an error.
+- `Skynet/settings.lua` reads and saves the configured server using VO's gkini API.
 - `Skynet/session.lua` owns a persistent connection, request tracking,
   timeouts and the events used by the core API.
 - `Skynet/output.lua` formats normal and error messages for VO's chat.
@@ -54,7 +55,10 @@ Install the updated core, restart VO, and use:
 - `/skynet help` (or `/skynet`): show available commands.
 - `/skynet test json`: JSON compatibility and policy checks.
 - `/skynet test framing`: U32BE framing checks; no socket is opened.
-- `/skynet connect`: connect to the local server at `127.0.0.1:6736`.
+- `/skynet server`: show the saved server address and port.
+- `/skynet server set <host> <port>`: change and save the destination while disconnected.
+- `/skynet server reset`: restore the default `127.0.0.1:6736`.
+- `/skynet connect`: connect to the saved server.
 - `/skynet status`: show the connection state and pending requests.
 - `/skynet ping`: send system.ping and receive system.pong on the existing
   connection. Repeat without reconnecting.
@@ -65,7 +69,8 @@ The connection closes on a request timeout to prevent confusion with
 late replies. Connection attempts and requests are never retried
 by the core. No credentials are sent automatically. Nothing connects
 automatically when a player loads the plugin. Plain TCP is not encrypted;
-do not expose the development server publicly.
+do not expose the development server publicly. Use the saved address
+of a trusted development server; remote authentication is not ready.
 
 ## Developer tests
 
