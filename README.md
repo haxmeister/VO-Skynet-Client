@@ -22,7 +22,7 @@ Restart VO or reload its interface.
 In the VO console, type:
 
 ```text
-/skynetjsontest
+/skynet test json
 ```
 
 The probe prints the Lua version, whether the two libraries loaded,
@@ -32,16 +32,17 @@ The decoder and encoder reject invalid UTF-8, duplicate object names
 on input, invalid numbers, unsafe Lua table shapes, and overly large or
 deep messages.
 
-Run `/skynetframetest` in VO to test binary framing without a connection.
+Run `/skynet test framing` in VO to test binary framing without a connection.
 To test live communication, start the updated local SkyNet server
 (`feature/server-foundation`, port 6736). In VO, run these commands:
 
 | Command | What it does |
 | --- | --- |
-| `/skynetconnect` | Opens a connection to the local server. |
-| `/skynetstatus` | Shows connection state and pending requests. |
-| `/skynetping` | Sends a public system ping on the open connection. |
-| `/skynetdisconnect` | Closes the connection. |
+| `/skynet help` | Shows the available commands. |
+| `/skynet connect` | Opens a connection to the local server. |
+| `/skynet status` | Shows connection state and pending requests. |
+| `/skynet ping` | Sends a public system ping on the open connection. |
+| `/skynet disconnect` | Closes the connection. |
 
 Wait for the Connected message before sending a ping. You can ping
 more than once without reconnecting. On a timeout, the client closes

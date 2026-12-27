@@ -112,7 +112,7 @@ VO. Then enforce valid UTF-8, unique object names, finite numbers,
 the server's nesting and frame limits, and valid outgoing table shapes.
 Repeat the tests against the real game before adopting the codec.
 
-Run `/skynetjsontest` in VO to test loading and basic behavior. This
+Run `/skynet test json` in VO to test loading and basic behavior. This
 command does not connect to the server or create a new UI.
 
 ### Game test (2026-12-27): diagnostic stopped early

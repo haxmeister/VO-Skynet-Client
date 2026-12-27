@@ -51,13 +51,14 @@ Authentication is a later step.
 
 Install the updated core, restart VO, and use:
 
-- `/skynetjsontest`: JSON compatibility and policy checks.
-- `/skynetframetest`: U32BE framing checks; no socket is opened.
-- `/skynetconnect`: connect to the local server at `127.0.0.1:6736`.
-- `/skynetstatus`: show the connection state and pending requests.
-- `/skynetping`: send system.ping and receive system.pong on the existing
+- `/skynet help` (or `/skynet`): show available commands.
+- `/skynet test json`: JSON compatibility and policy checks.
+- `/skynet test framing`: U32BE framing checks; no socket is opened.
+- `/skynet connect`: connect to the local server at `127.0.0.1:6736`.
+- `/skynet status`: show the connection state and pending requests.
+- `/skynet ping`: send system.ping and receive system.pong on the existing
   connection. Repeat without reconnecting.
-- `/skynetdisconnect`: close a connection or cancel a connection attempt.
+- `/skynet disconnect`: close a connection or cancel a connection attempt.
 
 The current session has 10-second connection and request timeouts.
 The connection closes on a request timeout to prevent confusion with

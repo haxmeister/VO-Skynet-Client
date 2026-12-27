@@ -48,12 +48,14 @@ assert(events[1].name == "SKYNET_CLIENT_READY")
 env.dofile = function(path)
     error("plugin-relative dofile outside initialization: " .. path)
 end
-assert(registered.skynetjsontest and registered.skynetframetest
-    and registered.skynetconnect and registered.skynetstatus
-    and registered.skynetping and registered.skynetdisconnect)
+assert(registered.skynet)
+for name in pairs(registered) do assert(name == "skynet", "unexpected command: " .. name) end
+local function command(...)
+    registered.skynet("skynet", {...})
+end
 assert(#sockets == 0 and #timers == 0, "plugin opened a socket or timer at load time")
-registered.skynetjsontest()
-registered.skynetframetest()
+command("test", "json")
+command("test", "framing")
 assert(#sockets == 0 and #timers == 0, "probe opened a socket or timer")
 local output = table.concat(messages, "\n")
 assert(output:find("Bundled TCP loads: PASS", 1, true), output)
@@ -64,16 +66,37 @@ assert(output:match("JSON policy observations: 0 warnings / %d+ checks"), output
 assert(output:match("U32BE framing: %d+ passed, 0 failed"), output)
 local orange, white, red = "\127FF7E00[Skynet]", "\127FFFFFF", "\127FF0001"
 assert(messages[1]:sub(1, #orange + #white) == orange .. white)
-registered.skynetping()
+command("ping")
 assert(messages[#messages] == orange .. red .. " Ping failed: not connected" .. white)
-registered.skynetstatus()
+command("status")
 assert(messages[#messages] == orange .. white
     .. " disconnected (127.0.0.1:6736), pending requests: 0" .. white)
 api.Print("Test message")
 assert(messages[#messages] == orange .. white .. " Test message" .. white)
 api.PrintError("Test error")
 assert(messages[#messages] == orange .. red .. " Test error" .. white)
-print("Mock VO module load, probes and exact chat colors: PASS")
+-- No arguments and explicit help both show the command list.
+registered.skynet("skynet", nil)
+assert(messages[#messages] == orange .. white .. " /skynet help - Show this list" .. white)
+command()
+assert(messages[#messages] == orange .. white .. " /skynet help - Show this list" .. white)
+command("help")
+assert(messages[#messages] == orange .. white .. " /skynet help - Show this list" .. white)
+command("unknown")
+assert(messages[#messages] == orange .. red .. " Unknown command. Use /skynet help." .. white)
+command("connect", "extra")
+assert(messages[#messages] == orange .. red .. " Usage: /skynet connect" .. white)
+command("test")
+assert(messages[#messages] == orange .. red .. " Usage: /skynet test json or /skynet test framing" .. white)
+command("test", "unknown")
+assert(messages[#messages] == orange .. red .. " Usage: /skynet test json or /skynet test framing" .. white)
+command("test", "json", "extra")
+assert(messages[#messages] == orange .. red .. " Usage: /skynet test json or /skynet test framing" .. white)
+command("STATUS")
+assert(messages[#messages] == orange .. white
+    .. " disconnected (127.0.0.1:6736), pending requests: 0" .. white)
+assert(#sockets == 0 and #timers == 0)
+print("Mock VO module load, command dispatch, probes and exact chat colors: PASS")
 
 local function wire(payload)
     return string.char(0,0,0,#payload) .. payload
@@ -91,11 +114,11 @@ local function last(name)
     end
 end
 
-registered.skynetconnect()
+command("connect")
 assert(#sockets == 1 and sockets[1].host == "127.0.0.1" and sockets[1].port == 6736)
 assert(api.Status().state == "connecting" and last("STATE").state == "connecting")
 assert(timers[1].ms == 10000 and not timers[1].killed)
-registered.skynetconnect()
+command("connect")
 assert(#sockets == 1)
 local first = sockets[1]
 first:ready()
@@ -103,10 +126,10 @@ assert(api.Status().state == "connected" and timers[1].killed)
 assert(messages[#messages] == orange .. white .. " Connected" .. white)
 timers[1]:fire()
 assert(api.Status().state == "connected")
-registered.skynetping()
+command("ping")
 assert(table.concat(first.sent) == ping)
 assert(api.Status().pending == 1 and timers[2].ms == 10000)
-registered.skynetping()
+command("ping")
 assert(#timers == 2 and table.concat(first.sent) == ping)
 assert(messages[#messages] == orange .. red .. " Ping failed: request already pending" .. white)
 first:read(pong:sub(1,2))
@@ -117,7 +140,7 @@ assert(first.disconnects == 0 and api.Status().pending == 0 and timers[2].killed
 assert(last("REQUEST_RESULT").received and last("REQUEST_RESULT").message.action == "system.pong")
 assert(last("MESSAGE").action == "system.pong")
 assert(messages[#messages] == orange .. white .. " system.pong received: PASS" .. white)
-registered.skynetping()
+command("ping")
 assert(table.concat(first.sent) == ping .. ping)
 timers[2]:fire() -- old timer, same reply action
 assert(api.Status().pending == 1 and api.Status().state == "connected")
@@ -160,7 +183,7 @@ for _, e in ipairs(events) do
     end
 end
 assert(failures[c] and failures[d])
-registered.skynetconnect()
+command("connect")
 local second = sockets[2]
 expired:fire()
 assert(api.Status().state == "connecting")
@@ -174,7 +197,7 @@ assert(api.Connect())
 local third = sockets[3]
 third:ready()
 assert(api.Request({action="system.ping"}, "system.pong"))
-registered.skynetdisconnect()
+command("disconnect")
 assert(third.disconnects == 1 and api.Status().state == "disconnected")
 assert(not last("REQUEST_RESULT").received)
 assert(api.Connect())

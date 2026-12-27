@@ -52,8 +52,7 @@ local function run_probe()
     if not ok then report_error("JSON probe failed: " .. tostring(result)) end
 end
 
-RegisterUserCommand("skynetjsontest", run_probe)
-RegisterUserCommand("skynetframetest", function()
+local function run_frame_probe()
     if not frame_ok then
         report_error("U32BE load: FAIL (" .. tostring(framer) .. ")")
         return
@@ -64,7 +63,7 @@ RegisterUserCommand("skynetframetest", function()
     end
     local ok, err = pcall(frame_probe.run, framer, report_probe)
     if not ok then report_error("Framing probe failed: " .. tostring(err)) end
-end)
+end
 
 
 -- A persistent, local development session. No credentials or automatic
@@ -103,32 +102,75 @@ end
 
 local function ready()
     if not session then
-        report_error("Core not available. Run /skynetjsontest and /skynetframetest.")
+        report_error("Core not available. Run /skynet test json and /skynet test framing.")
         return false
     end
     return true
 end
 
-RegisterUserCommand("skynetconnect", function()
+local function connect()
     if not ready() then return end
     local ok, err = session.Connect()
     if not ok then report_error(err) end
-end)
-RegisterUserCommand("skynetdisconnect", function()
+end
+local function disconnect()
     if not ready() then return end
     local ok, err = session.Disconnect()
     if not ok then report_error(err) end
-end)
-RegisterUserCommand("skynetstatus", function()
+end
+local function status_command()
     if not ready() then return end
     local status = session.Status()
     report(status.state .. " (" .. status.host .. ":" .. status.port
         .. "), pending requests: " .. status.pending)
-end)
-RegisterUserCommand("skynetping", function()
+end
+local function ping()
     if not ready() then return end
     local id, err = session.Request({action = "system.ping"}, "system.pong")
     if not id then report_error("Ping failed: " .. tostring(err)) end
+end
+
+local function help()
+    report("/skynet connect - Connect to the server")
+    report("/skynet disconnect - Close the connection")
+    report("/skynet status - Show connection status")
+    report("/skynet ping - Test the connection")
+    report("/skynet test json - Test the JSON codec")
+    report("/skynet test framing - Test message framing")
+    report("/skynet help - Show this list")
+end
+
+local commands = {
+    connect = connect, disconnect = disconnect, status = status_command,
+    ping = ping, help = help,
+}
+local tests = {json = run_probe, framing = run_frame_probe}
+
+-- VO calls command handlers with the command name and a table of words.
+-- Keep the command name separate from its subcommands and arguments.
+RegisterUserCommand("skynet", function(_, args)
+    if args == nil or args[1] == nil then
+        help()
+        return
+    end
+    local name = string.lower(args[1])
+    if name == "test" then
+        local test = args[2] and tests[string.lower(args[2])]
+        if not test or args[3] ~= nil then
+            report_error("Usage: /skynet test json or /skynet test framing")
+            return
+        end
+        test()
+        return
+    end
+    local command = commands[name]
+    if not command then
+        report_error("Unknown command. Use /skynet help.")
+    elseif args[2] ~= nil then
+        report_error("Usage: /skynet " .. name)
+    else
+        command()
+    end
 end)
 
 if session then
