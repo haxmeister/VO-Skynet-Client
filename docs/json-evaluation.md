@@ -70,6 +70,46 @@ work without `setmetatable()`; do not try to restore restricted
 functions in the game.
 
 **Decision:** do not use unmodified dkjson as the production SkyNet
-codec. It is retained on this development branch only as a tested
-candidate. Continue evaluating a strict codec that uses regular Lua
+codec. It is retained in Git history as a tested candidate. Continue evaluating a strict codec that uses regular Lua
 tables and explicit parsing.
+
+## Second candidate: Lunajson 1.2.4
+
+Lunajson is a pure Lua JSON library with an MIT license. We made a
+small port of the decoder and encoder so they use ordinary table lookups
+instead of metatables. The original parser and encoder remain the basis
+of this port. See [source details](../JSON/UPSTREAM.md).
+
+The evaluation adapter uses an ordinary table as the JSON null value.
+Decoded arrays carry their length at index zero. This keeps empty
+arrays, empty objects, and arrays containing null distinct. The probe
+also checks that the decoder consumes the whole input.
+
+### Local results
+
+- Lua 5.3 and Lua 5.4: 33 compatibility checks passed, 0 failed.
+- Both runtimes passed the restricted loader and mock VO command tests.
+- The restricted loader now also hides setmetatable and getmetatable.
+- The Lua 5.1 game test is still pending.
+
+### Remaining gaps
+
+The port produces 4 warnings out of the original 19 policy checks.
+It accepts invalid UTF-8, repeated object keys, nesting beyond the
+server's depth limit, and number overflow to infinity. It does reject
+malformed escapes, comments, bad commas, NaN and infinity on encoding,
+and the other original policy cases.
+
+Six extra encoder checks also produce warnings. The encoder accepts
+invalid UTF-8, sparse arrays, mixed table keys, negative or fractional
+array length markers, and elements beyond the marked length. A valid
+JSON result must not silently lose application data.
+
+These are 10 warnings out of 25 policy checks in total. Do not use this
+candidate for live network messages yet. First verify that it runs in
+VO. Then enforce valid UTF-8, unique object names, finite numbers,
+the server's nesting and frame limits, and valid outgoing table shapes.
+Repeat the tests against the real game before adopting the codec.
+
+Run `/skynetjsontest` in VO to test loading and basic behavior. This
+command does not connect to the server or create a new UI.

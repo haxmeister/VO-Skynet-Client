@@ -9,9 +9,9 @@ https://github.com/haxmeister/VO-Skynet-RmlUi.
 
 ## Current step: test our bundled libraries
 
-This branch contains our TCP library and evaluates dkjson 2.11.
-It does not connect to any server yet. We have not chosen dkjson for
-production use.
+This branch contains our TCP library and evaluates a port of Lunajson
+1.2.4 that does not use metatables. It does not connect to any server
+yet. The JSON library is still a candidate, not a production codec.
 
 Install the plugin folder in VO's plugins folder as you would other
 plugins. It must contain `main.lua`, `TCP/`, `JSON/` and `tests/`.
@@ -43,7 +43,7 @@ and known limits.
 
 The libraries are included with the plugin. Players do not need to
 install them separately. See [TCP's source details](TCP/UPSTREAM.md)
-and [dkjson's source details](JSON/UPSTREAM.md) for the pinned versions.
+and [Lunajson's source details](JSON/UPSTREAM.md) for the pinned versions.
 
 ## Design
 

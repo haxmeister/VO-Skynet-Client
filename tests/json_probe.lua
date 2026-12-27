@@ -1,4 +1,4 @@
--- Small, repeatable dkjson checks for VO and standalone Lua.
+-- Small, repeatable JSON checks for VO and standalone Lua.
 -- Does not use network, files, UI widgets, or package loading.
 local Probe = {}
 
@@ -54,7 +54,7 @@ function Probe.run(json, emit)
     emit("JSON evaluation: " .. tostring(json.version))
 
     check("expected dkjson version", function()
-        return json.version == "dkjson 2.11"
+        return json.version == "Lunajson 1.2.4 (VO port)"
     end)
     check("encode ping", function()
         return json.encode({action = "system.ping"}) == '{"action":"system.ping"}'
@@ -158,6 +158,34 @@ function Probe.run(json, emit)
             and #json.encode(v) == #wire
     end)
 
+    -- Extra regression checks for the metatable-free port.
+    check("root false", function()
+        local v, err = decode("false")
+        return not err and v == false
+    end)
+    check("array length marker", function()
+        local a, o = decode("[]"), decode("{}")
+        return a and a[0] == 0 and o and o[0] == nil
+            and json.encode(a) == "[]" and json.encode(o) == "{}"
+    end)
+    check("truncated Unicode then valid input", function()
+        local _, err = decode([["\u12"]])
+        return err ~= nil and decode([["\u0041"]]) == "A"
+    end)
+    check("surrogate error then valid pair", function()
+        local _, err = decode([["\uD800\u0041"]])
+        return err ~= nil and decode([["\uD83D\uDE80"]]) == rocket
+    end)
+    check("truncated containers rejected", function()
+        local _, objerr = decode('{"a":')
+        local _, aryerr = decode('[1,')
+        return objerr ~= nil and aryerr ~= nil
+    end)
+    check("invalid first byte then valid input", function()
+        local _, err = decode(string.char(255))
+        return err ~= nil and decode("123") == 123
+    end)
+
     emit("Strictness observations (not compatibility failures):")
     observe("line comment", "// comment\n{}")
     observe("block comment", "/* comment */{}")
@@ -187,6 +215,26 @@ function Probe.run(json, emit)
     note("reject overflow number rather than infinity", function()
         local v, err = decode("1e999")
         return err ~= nil or (type(v) == "number" and v < math.huge)
+    end)
+
+    emit("Additional encoder-policy observations:")
+    note("reject invalid UTF-8 on encode", function()
+        return not pcall(json.encode, string.char(255))
+    end)
+    note("reject sparse array rather than drop an element", function()
+        return not pcall(json.encode, {[1] = 1, [3] = 3})
+    end)
+    note("reject mixed numeric and string keys", function()
+        return not pcall(json.encode, {[1] = 1, label = "test"})
+    end)
+    note("reject negative array length", function()
+        return not pcall(json.encode, {[0] = -1})
+    end)
+    note("reject fractional array length", function()
+        return not pcall(json.encode, {[0] = 1.5, [1] = 1})
+    end)
+    note("reject array elements beyond the declared length", function()
+        return not pcall(json.encode, {[0] = 1, [2] = 2})
     end)
 
     emit(string.format("JSON compatibility: %d passed, %d failed", passed, failed))
