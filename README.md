@@ -10,9 +10,9 @@ https://github.com/haxmeister/VO-Skynet-RmlUi.
 ## Current step: test our bundled libraries
 
 This branch contains our TCP library and a strict port of Lunajson
-1.2.4 that does not use metatables. The original port passed the game
-test. We are now testing the strict port. It does not connect to any
-server yet.
+1.2.4 that does not use metatables. The strict port passed 47 compatibility tests and all 25 policy checks
+in VO and is adopted as the JSON codec. This branch does not connect
+to any server yet.
 
 Install the plugin folder in VO's plugins folder as you would other
 plugins. It must contain `main.lua`, `TCP/`, `JSON/` and `tests/`.

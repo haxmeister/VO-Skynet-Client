@@ -209,3 +209,19 @@ References:
 - [RFC 8259: JSON](https://www.rfc-editor.org/rfc/rfc8259.html)
 - [RFC 3629: UTF-8](https://www.rfc-editor.org/rfc/rfc3629.html)
 - [SkyNet server API](https://github.com/haxmeister/VO-Skynet-Server/blob/feature/server-foundation/docs/api.md)
+
+### Game test (2026-12-27): strict port passed
+
+VO (Lua 5.1, API version 19) reported:
+
+```text
+Bundled TCP loads: PASS
+Lunajson load: PASS
+JSON evaluation: Lunajson 1.2.4 (VO strict port)
+JSON compatibility: 47 passed, 0 failed
+JSON policy observations: 0 warnings / 25 checks
+```
+
+The strict port is adopted as the SkyNet JSON codec. The TCP library
+loads, but no live network connection has been tested in this step.
+The transport and its framing format are separate design work.
