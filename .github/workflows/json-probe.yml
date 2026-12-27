@@ -1,0 +1,36 @@
+name: JSON compatibility
+on:
+  push:
+    branches: [feature/core-foundation]
+    paths:
+      - 'JSON/**'
+      - 'TCP/**'
+      - 'tests/**'
+      - 'main.lua'
+      - '.github/workflows/json-probe.yml'
+  pull_request:
+    paths:
+      - 'JSON/**'
+      - 'TCP/**'
+      - 'tests/**'
+      - 'main.lua'
+      - '.github/workflows/json-probe.yml'
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        lua: ['5.1', '5.4']
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Lua
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y lua${{ matrix.lua }}
+      - name: Test the JSON candidate
+        run: lua${{ matrix.lua }} tests/run_json_probe.lua
+      - name: Test the UI-free plugin
+        run: lua${{ matrix.lua }} tests/mock_vo.lua
