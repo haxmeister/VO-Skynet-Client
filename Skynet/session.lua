@@ -70,6 +70,7 @@ return function(Transport, make_timer, emit, settings)
     local function settings_changed()
         local data = settings.GetServer()
         data.auto_connect = settings.GetAutoConnect()
+        data.account = settings.GetAccountSettings()
         notify("SETTINGS", data)
     end
 
@@ -83,6 +84,30 @@ return function(Transport, make_timer, emit, settings)
         if not ok then return nil, err end
         settings_changed()
         return true
+    end
+
+    function session.GetAccountSettings()
+        return settings.GetAccountSettings()
+    end
+
+    local function change_account(change, ...)
+        if stopped then return nil, "client is shutting down" end
+        local ok, err = change(...)
+        if not ok then return nil, err end
+        settings_changed()
+        return true
+    end
+
+    function session.SetCredentials(username, password)
+        return change_account(settings.SetCredentials, username, password)
+    end
+
+    function session.ClearCredentials()
+        return change_account(settings.ClearCredentials)
+    end
+
+    function session.SetAutoLogin(enabled)
+        return change_account(settings.SetAutoLogin, enabled)
     end
 
     local function change_server(change, ...)

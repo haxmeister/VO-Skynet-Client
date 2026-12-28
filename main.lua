@@ -69,15 +69,17 @@ end
 -- Store the core's preferences separately from optional UI plugins.
 -- Keep native calls inside functions so an unavailable gkini API cannot
 -- break module loading under VO's strict global sandbox.
-local settings, settings_warning, auto_warning = dofile("Skynet/settings.lua")(
+local settings, settings_warning, auto_warning, account_warning = dofile("Skynet/settings.lua")(
     function(section, key, default) return gkini.ReadString(section, key, default) end,
     function(section, key, value) return gkini.WriteString(section, key, value) end)
 if settings_warning then report_error(settings_warning) end
 if auto_warning then report_error(auto_warning) end
+if account_warning then report_error(account_warning) end
 
--- A persistent development session. No stored credentials or retry loop.
+-- A persistent development session. Saved login is opt-in; no retry loop.
 -- All modules are loaded during initialization.
-local session
+local session, maybe_auto_login
+local login_attempted
 local in_game, auto_attempted, unloading, initialized = false, false, false, false
 local function emit(name, data)
     if name == "SKYNET_CLIENT_STATE" then
@@ -111,8 +113,10 @@ local function emit(name, data)
             report_error("Ping failed: " .. tostring(data.reason))
         end
     end
+    local connected = name == "SKYNET_CLIENT_STATE" and data.state == "connected"
     local ok = pcall(function() ProcessEvent(name, data) end)
     if not ok then report_error("Could not dispatch " .. name) end
+    if connected and maybe_auto_login then maybe_auto_login() end
 end
 
 if transport_ok then
@@ -189,14 +193,67 @@ end
 
 -- Ask VO for its current character, not a name supplied by the command
 -- or an optional UI. The old Skynet plugin uses GetPlayerName() for this.
-local function login(username, password)
-    if session.Status().state ~= "connected" then return nil, "not connected" end
+local function current_character()
     if not already_in_game() then return nil, "Enter the game before logging in to Skynet" end
     local ok, name = pcall(function() return GetPlayerName() end)
     if not ok or type(name) ~= "string" or name == "" then
         return nil, "Current game character unavailable"
     end
+    return name
+end
+
+local function login(username, password)
+    local status = session.Status()
+    if status.state ~= "connected" then return nil, "not connected" end
+    if username == nil and password == nil then
+        username, password = settings.GetSavedCredentials()
+        if not username then return nil, password end
+    end
+    local name, err = current_character()
+    if not name then return nil, err end
+    -- An explicit login also counts as an attempt on this connection.
+    login_attempted = status.connection_id
     return session.Login(username, password, name)
+end
+
+maybe_auto_login = function()
+    if not session or not initialized or unloading or not in_game
+        or not settings.CanAutoLogin() then return end
+    local status = session.Status()
+    if status.state ~= "connected" or status.account_state ~= "logged_out"
+        or login_attempted == status.connection_id then return end
+    -- The VO character may not be ready immediately on entering the game.
+    -- Wait for a later game event; never retry an authentication request.
+    local name = current_character()
+    if not name then return end
+    local username, password = settings.GetSavedCredentials()
+    if not username then return end
+    login_attempted = status.connection_id
+    local id, err = session.Login(username, password, name)
+    if not id then report_error("Automatic login failed: " .. tostring(err)) end
+end
+
+local function set_auto_login(enabled)
+    local was_enabled = settings.CanAutoLogin()
+    local ok, err = session.SetAutoLogin(enabled)
+    if not ok then return nil, err end
+    if enabled and not was_enabled then
+        if not in_game then in_game = already_in_game() end
+        maybe_auto_login()
+    end
+    return true
+end
+
+local function show_account_preferences()
+    local preferences = session.GetAccountSettings()
+    if preferences.matches_server then
+        report("Saved game username: " .. preferences.username)
+    elseif preferences.saved then
+        report("Saved game credentials are for another server")
+    else
+        report("No saved game credentials")
+    end
+    report("Automatic login: " .. (preferences.auto_login and "on" or "off"))
 end
 
 local function account_command(args)
@@ -213,17 +270,35 @@ local function account_command(args)
         else
             report("Account: Logged out")
         end
+        show_account_preferences()
         return
     end
     local id, err
-    if action == "login" and args[3] and args[4] then
+    if action == "set" and args[3] and args[4] then
+        id, err = session.SetCredentials(args[3], table.concat(args, " ", 4))
+        if id then report("Saved game credentials for this server") end
+    elseif action == "clear" and not args[3] then
+        id, err = session.ClearCredentials()
+        if id then report("Saved game credentials cleared") end
+    elseif action == "auto" then
+        local mode = args[3] and string.lower(args[3])
+        if not mode then show_account_preferences(); return end
+        if args[4] or (mode ~= "on" and mode ~= "off") then
+            report_error("Usage: /skynet account auto [on | off]")
+            return
+        end
+        id, err = set_auto_login(mode == "on")
+        if id then show_account_preferences() end
+    elseif action == "login" and not args[3] then
+        id, err = login()
+    elseif action == "login" and args[3] and args[4] then
         -- VO supplies words, not the original input string. Preserve single
         -- spaces between words; a UI can pass the exact password to Login.
         id, err = login(args[3], table.concat(args, " ", 4))
     elseif action == "logout" and not args[3] then
         id, err = session.Logout()
     else
-        report_error("Usage: /skynet account [status | login <username> <password> | logout]")
+        report_error("Usage: /skynet account [status | set <username> <password> | clear | auto [on | off] | login [<username> <password>] | logout]")
         return
     end
     if not id then report_error(err) end
@@ -282,7 +357,10 @@ local function help()
     report("/skynet status - Show connection status")
     report("/skynet ping - Test the connection")
     report("/skynet account - Show account status")
-    report("/skynet account login <username> <password> - Game login (local test)")
+    report("/skynet account set <username> <password> - Save game credentials")
+    report("/skynet account clear - Clear saved game credentials")
+    report("/skynet account auto [on | off] - Automatic login preference")
+    report("/skynet account login [<username> <password>] - Game login (local test)")
     report("/skynet account logout - End game login")
     report("/skynet test json - Test the JSON codec")
     report("/skynet test framing - Test message framing")
@@ -345,17 +423,25 @@ if session then
         if unloading then return end
         if not in_game then in_game, auto_attempted = true, false end
         maybe_auto_connect()
+        maybe_auto_login()
+    end
+    function lifecycle:PLAYER_ENTERED_SECTOR()
+        maybe_auto_login()
     end
     RegisterEvent(lifecycle, "UNLOAD_INTERFACE")
     RegisterEvent(lifecycle, "PLAYER_LOGGED_OUT")
     RegisterEvent(lifecycle, "SERVER_DISCONNECTED")
     RegisterEvent(lifecycle, "PLAYER_ENTERED_GAME")
+    RegisterEvent(lifecycle, "PLAYER_ENTERED_SECTOR")
 
     local api = {
         version = 1,
         Connect = session.Connect, Disconnect = session.Disconnect,
         Status = session.Status, Request = session.Request,
         Login = login, Logout = session.Logout, GetAccount = session.GetAccount,
+        GetAccountSettings = session.GetAccountSettings,
+        SetCredentials = session.SetCredentials, ClearCredentials = session.ClearCredentials,
+        SetAutoLogin = set_auto_login,
         GetServer = session.GetServer, SetServer = session.SetServer,
         ResetServer = session.ResetServer,
         GetAutoConnect = session.GetAutoConnect, SetAutoConnect = set_auto_connect,
@@ -373,4 +459,5 @@ if session then
     initialized = true
     if not in_game and not unloading then in_game = already_in_game() end
     maybe_auto_connect()
+    maybe_auto_login()
 end

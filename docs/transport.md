@@ -64,21 +64,27 @@ Install the updated core, restart VO, and use:
 - `/skynet ping`: send system.ping and receive system.pong on the existing
   connection. Repeat without reconnecting.
 - `/skynet account`: show the connection's account status.
-- `/skynet account login <username> <password>`: authenticate a local game session
-  using the current VO character.
+- `/skynet account set <username> <password>`: save game credentials for the current endpoint.
+- `/skynet account clear`: remove the saved login.
+- `/skynet account auto [on | off]`: view or set automatic login.
+- `/skynet account login [<username> <password>]`: authenticate a local game session
+  using the saved or supplied credentials and the current VO character.
 - `/skynet account logout`: clear the game login without closing the socket.
 - `/skynet disconnect`: close a connection or cancel a connection attempt.
 
 The current session has 10-second connection and request timeouts.
 The connection closes on a request timeout to prevent confusion with
 late replies. Connection attempts and requests are never retried
-by the core. No credentials are sent automatically. Nothing connects
-automatically when a player loads the plugin unless automatic connection
-is enabled and the player is in the game. Plain TCP is not encrypted;
+by the core. Nothing connects automatically when a player loads the
+plugin unless automatic connection is enabled and the player is in
+the game. If automatic login is also enabled and matching credentials
+are saved, the core makes one login attempt per connected session. Plain TCP is not encrypted;
 do not expose the development server publicly. Use the saved address
 of a trusted development server; remote authentication is not ready. Account login sends only game
-credentials to the local development endpoint and does not save them.
-The core resets its account identity when the connection closes.
+credentials to the local development endpoint. Players can explicitly
+save them using VO's settings; this does not encrypt them. The saved
+login is tied to the configured endpoint. The core resets its account
+identity when the connection closes.
 
 ## Developer tests
 

@@ -20,7 +20,11 @@ its functions; they do not take a self argument.
 | `SkynetClient.Connect()` | true if an attempt started, or nil and an error if rejected |
 | `SkynetClient.Disconnect()` | true, or nil and an error if there is no connection |
 | `SkynetClient.Status()` | A new table with the connection state, connection ID (if active), host, port, pending request count and account_state |
-| `SkynetClient.Login(username, password)` | A local login request ID, or nil and an error |
+| `SkynetClient.Login(username, password)` or `SkynetClient.Login()` | A local login request ID, or nil and an error |
+| `SkynetClient.GetAccountSettings()` | A new table with saved, matches_server, username (if matched), and auto_login |
+| `SkynetClient.SetCredentials(username, password)` | true if saved, or nil and an error |
+| `SkynetClient.ClearCredentials()` | true if cleared, or nil and an error |
+| `SkynetClient.SetAutoLogin(enabled)` | true if saved, or nil and an error |
 | `SkynetClient.Logout()` | A local logout request ID, or nil and an error |
 | `SkynetClient.GetAccount()` | A new table with account state, connection ID (if active), and player and character identities when known |
 | `SkynetClient.GetServer()` | A new table with the saved host and port |
@@ -47,7 +51,8 @@ emits a SETTINGS event, but does not automatically connect. A missing
 setting uses the default; an unreadable or invalid value also reports
 an error. Failed saves leave the live endpoint unchanged. When connected
 or connecting, Status describes the endpoint of that attempt; when
-disconnected it describes the configured endpoint. No passwords are stored.
+disconnected it describes the configured endpoint. Server settings do
+not contain passwords.
 
 The automatic connection preference is stored independently in
 `auto_connect_v1`. Enabling it makes one attempt if already in the
@@ -67,9 +72,9 @@ with **game** credentials. It obtains the current name from VO using
 `GetPlayerName()` and sends `account.login` with that name. Callers do not
 supply a character name. Login is limited to the saved local destination
 (`127.0.0.1` or `localhost`) until remote game authentication is enabled.
-There is no credential storage or automatic login in this step. The
-command-based client is for disposable local test accounts; VO may keep
-its own command history.
+The command-based client is for disposable local test accounts; VO may
+keep its own command history. Login with supplied credentials does not
+save them automatically.
 
 Use `GetAccount()` or the ACCOUNT event to see the result. A login request
 ID only means the request started. Account state is one of `logged_out`,
@@ -86,6 +91,38 @@ character selection (or their expected reply actions); the core owns
 identity. Account setup is handled outside the game client. Other account
 queries such as `account.status` may use Request. Wait for a successful
 login before sending authenticated RPCs.
+
+### Saved credentials
+
+SetCredentials saves one game login for the configured server. It stores
+the endpoint, username, reversibly encoded password and auto-login flag
+together in the `account_v1` setting. Encoding is not encryption.
+Someone with access to VO's settings can recover the password. Do not
+use website or VO passwords here. ClearCredentials removes this record
+and turns off automatic login. Neither action changes the current
+logged-in identity.
+
+GetAccountSettings returns `saved` (a valid record exists),
+`matches_server` (it matches the configured endpoint), `username`
+(only when matched) and `auto_login` (effective preference). There is
+no public password getter. Settings events contain only this safe snapshot.
+A different endpoint cannot use the saved login. Returning to its
+original endpoint restores the record and its preference. Saving a
+new login replaces the old record; its auto-login flag is preserved
+only when saving for the same endpoint. Unreadable or invalid settings
+disable automatic login.
+
+Login() with no arguments uses the matching saved credentials.
+Login(username, password) still uses the supplied credentials for this
+request only. SetAutoLogin takes a boolean; enabling requires saved
+credentials for the current endpoint. It does not open a connection.
+If the connection is active, enabling may start a login when the current
+VO character is available and there has not been an attempt on that
+connection. Otherwise, login starts when a later connection is ready
+and the player is in the game. Auto-connect remains independent.
+The core attempts automatic login at most once per connection and
+never retries a rejected login. Manual login and logout take priority;
+use Login() again or reconnect to try again.
 
 ### General requests
 
@@ -123,7 +160,7 @@ be treated as read-only, including nested message tables.
 | Event | Data fields |
 | --- | --- |
 | `SKYNET_CLIENT_READY` | version |
-| `SKYNET_CLIENT_SETTINGS` | host, port, auto_connect after a successful save |
+| `SKYNET_CLIENT_SETTINGS` | host, port, auto_connect, account (same safe fields as GetAccountSettings) after a successful save |
 | `SKYNET_CLIENT_STATE` | state, connection_id, host, port, pending, auto_connect, account_state; reason and failed on disconnect |
 | `SKYNET_CLIENT_ACCOUNT` | state, connection_id, player and character when known, optional reason |
 | `SKYNET_CLIENT_MESSAGE` | connection_id, action, message (decoded server object) |

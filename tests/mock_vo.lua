@@ -12,12 +12,12 @@ local load, globals = restricted({
     end,
     gkini = {
         ReadString = function(section, key, default)
-            assert(section == "skynet" and (key == "server_v1" or key == "auto_connect_v1"))
+            assert(section == "skynet" and (key == "server_v1" or key == "auto_connect_v1" or key == "account_v1"))
             if write_mode == "read_error" then error("read failed") end
             return saved[key] or default
         end,
         WriteString = function(section, key, value)
-            assert(section == "skynet" and (key == "server_v1" or key == "auto_connect_v1"))
+            assert(section == "skynet" and (key == "server_v1" or key == "auto_connect_v1" or key == "account_v1"))
             writes = writes + 1
             if write_mode == "fail" then return false end
             if write_mode == "throw" then error("write failed") end
@@ -330,8 +330,9 @@ env.ProcessEvent("UNLOAD_INTERFACE", {})
 write_mode = "read_error"
 reload()
 assert(api.Status().host == "127.0.0.1" and api.Status().port == 6736)
-assert(messages[#messages-1] == orange .. red .. " Could not read saved server settings; using defaults" .. white)
-assert(messages[#messages] == orange .. red .. " Invalid or unreadable automatic connection setting; using off" .. white)
+assert(messages[#messages-2] == orange .. red .. " Could not read saved server settings; using defaults" .. white)
+assert(messages[#messages-1] == orange .. red .. " Invalid or unreadable automatic connection setting; using off" .. white)
+assert(messages[#messages] == orange .. red .. " Could not read saved game credentials; automatic login off" .. white)
 env.ProcessEvent("UNLOAD_INTERFACE", {})
 print("Saved endpoint reload, configured socket destination, reset and recovery: PASS")
 
@@ -485,7 +486,9 @@ identity.character.name = "tampered"
 last("ACCOUNT").player.username = "tampered"
 assert(api.GetAccount().player.username == "LocalPilot" and api.GetAccount().character.name == character_name)
 command("account", "status")
-assert(messages[#messages] == orange .. white .. " Account: LocalPilot (Current Pilot)" .. white)
+assert(messages[#messages-2] == orange .. white .. " Account: LocalPilot (Current Pilot)" .. white)
+assert(messages[#messages-1] == orange .. white .. " No saved game credentials" .. white)
+assert(messages[#messages] == orange .. white .. " Automatic login: off" .. white)
 assert(not api.Login("LocalPilot", exact))
 offset = #table.concat(account_socket.sent)
 command("account", "logout")
@@ -544,3 +547,170 @@ assert(api.Status().state == "disconnected" and #account_socket.sent == 0)
 assert(api.GetAccount().state == "logged_out" and not last("REQUEST_RESULT").received)
 env.ProcessEvent("UNLOAD_INTERFACE", {})
 print("Account send failure, timeout, malformed reply, disconnect, local-only login and reentrant event cleanup: PASS")
+
+-- Saved game credentials are bound to the configured endpoint. The INI
+-- encoding preserves exact bytes, but public queries/events expose no secret.
+saved.server_v1, saved.auto_connect_v1, saved.account_v1 = "127.0.0.1:6736", "0", nil
+game_connected, character, character_name = false, 0, nil
+reload()
+local prefs = api.GetAccountSettings()
+assert(not prefs.saved and not prefs.auto_login and not prefs.matches_server)
+assert(not api.SetAutoLogin(true))
+assert(not api.SetCredentials("bad name", "test"))
+assert(not api.SetCredentials("LocalPilot", ""))
+command("account", "set", "LocalPilot", "test", "stored", "password")
+assert(api.GetAccountSettings().username == "LocalPilot")
+assert(saved.account_v1 and not saved.account_v1:find("test stored password", 1, true))
+local persisted_secret = "test  | # = \"\nutf8 \195\169"
+assert(api.SetCredentials("LocalPilot", persisted_secret))
+local packed = saved.account_v1
+prefs = api.GetAccountSettings()
+assert(prefs.saved and prefs.matches_server and not prefs.auto_login)
+assert(prefs.username == "LocalPilot" and not prefs.password)
+assert(last("SETTINGS").account.username == "LocalPilot" and not last("SETTINGS").account.password)
+prefs.username = "other"
+assert(api.GetAccountSettings().username == "LocalPilot")
+for _, mode in ipairs({"fail", "throw", "ignore"}) do
+    write_mode = mode
+    assert(not api.SetCredentials("AnotherPilot", "new test password"))
+    assert(not api.ClearCredentials())
+    assert(not api.SetAutoLogin(true))
+    assert(saved.account_v1 == packed and api.GetAccountSettings().username == "LocalPilot")
+end
+write_mode = nil
+assert(api.SetAutoLogin(true))
+assert(api.GetAccountSettings().auto_login and saved.account_v1:sub(-2) == "|1")
+assert(api.SetAutoConnect(true))
+env.ProcessEvent("UNLOAD_INTERFACE", {})
+reload()
+assert(api.GetAccountSettings().auto_login and api.GetAutoConnect())
+-- No connection until entering VO, and no login until the character name
+-- is available. A later sector event can finish readiness, not retry auth.
+local before = #sockets
+game_connected, character = true, 123
+env.ProcessEvent("PLAYER_ENTERED_GAME", {})
+assert(#sockets == before + 1)
+local saved_socket = sockets[#sockets]
+saved_socket:ready()
+assert(#saved_socket.sent == 0)
+character_name = "Current Pilot"
+env.ProcessEvent("PLAYER_ENTERED_SECTOR", {})
+local sent = decode_last(saved_socket, 0)
+assert(sent.username == "LocalPilot" and sent.password == persisted_secret
+    and sent.character_name == character_name)
+assert(api.GetAccount().state == "logging_in")
+env.ProcessEvent("PLAYER_ENTERED_SECTOR", {})
+saved_socket:read(login_failure)
+local offset_saved = #table.concat(saved_socket.sent)
+env.ProcessEvent("PLAYER_ENTERED_SECTOR", {})
+env.ProcessEvent("PLAYER_ENTERED_GAME", {})
+assert(#table.concat(saved_socket.sent) == offset_saved and api.GetAccount().state == "logged_out")
+-- Manual login without arguments reuses the saved credentials exactly.
+command("account", "login")
+assert(decode_last(saved_socket, offset_saved).password == persisted_secret)
+saved_socket:read(login_success)
+assert(api.GetAccount().state == "logged_in")
+assert(api.Logout())
+saved_socket:read(logout_success)
+offset_saved = #table.concat(saved_socket.sent)
+env.ProcessEvent("PLAYER_ENTERED_SECTOR", {})
+assert(#table.concat(saved_socket.sent) == offset_saved and api.GetAccount().state == "logged_out")
+assert(api.SetAutoLogin(false) and api.SetAutoLogin(true))
+assert(#table.concat(saved_socket.sent) == offset_saved, "toggle must not retry a login")
+assert(api.Disconnect())
+assert(api.Connect())
+saved_socket = sockets[#sockets]
+saved_socket:ready()
+assert(decode_last(saved_socket, 0).password == persisted_secret)
+saved_socket:read(login_success)
+assert(api.GetAccount().state == "logged_in")
+assert(api.Disconnect())
+-- Changing the endpoint disables use of the stored login. Returning to
+-- the matching endpoint makes it available again, without sending it to
+-- the intervening endpoint or changing its saved flag.
+assert(api.SetServer("127.0.0.1", 6737))
+prefs = api.GetAccountSettings()
+assert(prefs.saved and not prefs.matches_server and not prefs.auto_login and not prefs.username)
+assert(not api.SetAutoLogin(true))
+assert(api.Connect())
+saved_socket = sockets[#sockets]
+saved_socket:ready()
+assert(#saved_socket.sent == 0 and not api.Login())
+assert(api.Disconnect() and api.ResetServer())
+assert(api.GetAccountSettings().auto_login)
+-- Clearing saved credentials turns off automatic login, but does not
+-- disconnect the current socket or log out an active account.
+assert(api.Connect())
+saved_socket = sockets[#sockets]
+saved_socket:ready()
+saved_socket:read(login_success)
+command("account", "clear")
+assert(api.GetAccount().state == "logged_in" and api.Status().state == "connected")
+assert(not api.GetAccountSettings().saved and saved.account_v1 == "")
+assert(not api.GetAccountSettings().auto_login)
+assert(api.Logout())
+saved_socket:read(logout_success)
+assert(not api.Login())
+env.ProcessEvent("UNLOAD_INTERFACE", {})
+assert(not api.SetCredentials("LocalPilot", "test password"))
+assert(not api.ClearCredentials() and not api.SetAutoLogin(true))
+game_connected, character, character_name = false, 0, nil
+reload()
+assert(not api.GetAccountSettings().saved and not api.GetAccountSettings().auto_login)
+env.ProcessEvent("UNLOAD_INTERFACE", {})
+saved.auto_connect_v1, saved.account_v1 = "0", "127.0.0.1:6736|LocalPilot|bad|1"
+reload()
+assert(not api.GetAccountSettings().saved and not api.GetAccountSettings().auto_login)
+assert(messages[#messages] == orange .. red .. " Invalid saved game credentials; automatic login off" .. white)
+assert(api.ClearCredentials())
+assert(saved.account_v1 == "")
+assert(not table.concat(messages, "\n"):find(persisted_secret, 1, true))
+env.ProcessEvent("UNLOAD_INTERFACE", {})
+print("Saved credentials, exact password bytes, write failures, automatic login, no retry, endpoint binding and clearing: PASS")
+
+-- Opting in while a connection is already active starts one login;
+-- a remote plain-TCP endpoint still cannot receive credentials.
+saved.server_v1, saved.account_v1 = "127.0.0.1:6736", nil
+game_connected, character, character_name = true, 123, "Current Pilot"
+reload()
+assert(api.SetCredentials("LocalPilot", "test password"))
+assert(api.Connect())
+local active_socket = sockets[#sockets]
+active_socket:ready()
+assert(#active_socket.sent == 0)
+command("account", "auto", "on")
+assert(decode_last(active_socket, 0).password == "test password")
+active_socket:read(login_failure)
+assert(api.Disconnect())
+assert(api.SetServer("remote.example.net", 6736))
+assert(api.SetCredentials("LocalPilot", "test password"))
+assert(not api.GetAccountSettings().auto_login)
+assert(api.SetAutoLogin(true))
+assert(api.Connect())
+active_socket = sockets[#sockets]
+active_socket:ready()
+assert(#active_socket.sent == 0 and api.GetAccount().state == "logged_out")
+assert(not api.Login())
+env.ProcessEvent("PLAYER_ENTERED_SECTOR", {})
+assert(#active_socket.sent == 0)
+env.ProcessEvent("UNLOAD_INTERFACE", {})
+print("Automatic login on active connection and remote development guard: PASS")
+
+-- Reload while playing: both saved preferences are available before the
+-- first socket connects. A corrupt endpoint cannot use fallback credentials.
+saved.server_v1, saved.auto_connect_v1, saved.account_v1 = "127.0.0.1:6736", "1", packed:sub(1, -2) .. "1"
+reload(true)
+local reloaded_socket = sockets[#sockets]
+reloaded_socket:ready()
+assert(decode_last(reloaded_socket, 0).password == persisted_secret)
+env.ProcessEvent("UNLOAD_INTERFACE", {})
+saved.server_v1 = "bad endpoint"
+reload()
+assert(api.GetAccountSettings().saved and not api.GetAccountSettings().matches_server)
+assert(not api.GetAccountSettings().auto_login)
+assert(api.Connect())
+local fallback_socket = sockets[#sockets]
+fallback_socket:ready()
+assert(#fallback_socket.sent == 0 and not api.Login())
+env.ProcessEvent("UNLOAD_INTERFACE", {})
+print("Automatic login on interface reload and invalid endpoint protection: PASS")

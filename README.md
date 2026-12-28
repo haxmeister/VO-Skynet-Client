@@ -7,7 +7,7 @@ It will not need RmlUi or IUP.
 The optional RmlUi interface lives at
 https://github.com/haxmeister/VO-Skynet-RmlUi.
 
-## Current step: local game account login
+## Current step: saved game login
 
 This branch contains our TCP library and a strict port of Lunajson
 1.2.4 that does not use metatables. The strict port passed 47 compatibility
@@ -47,14 +47,17 @@ To test live communication, start the updated local SkyNet server
 | `/skynet status` | Shows connection state and pending requests. |
 | `/skynet ping` | Sends a public system ping on the open connection. |
 | `/skynet account` | Shows the current account status. |
-| `/skynet account login <username> <password>` | Logs in using game credentials and the current VO character (local test). |
+| `/skynet account set <username> <password>` | Saves game credentials for the current server. |
+| `/skynet account clear` | Clears saved game credentials and turns off automatic login. |
+| `/skynet account auto [on/off]` | Shows or saves the automatic login preference. |
+| `/skynet account login [<username> <password>]` | Logs in with saved or supplied game credentials and the current VO character (local test). |
 | `/skynet account logout` | Logs out without closing the connection. |
 | `/skynet disconnect` | Closes the connection. |
 
 Wait for the Connected message before sending a ping. You can ping
 more than once without reconnecting. On a timeout, the client closes
-the connection and reports an error. It does not send credentials
-automatically or retry a failed connection on its own.
+the connection and reports an error. It does not retry a failed connection on its own. Automatic login is
+a separate setting and is off by default.
 
 ### Test game account login
 
@@ -85,11 +88,42 @@ Login failure does not disconnect a working connection, so you can try
 again. Closing the connection or leaving the game clears the account state.
 
 Only local destinations (`127.0.0.1` or `localhost`) permit login in this
-step. The core does not save, print or publish the entered password.
-VO may retain slash commands in its own history, so use disposable
-passwords only. The command joins password words with single spaces;
-the Lua API can accept the exact password string. Automatic connection
-does not log in automatically yet.
+step. A manual login with supplied credentials does not save them.
+
+### Saved game credentials and automatic login
+
+To avoid typing your game credentials every time, save them once:
+
+```text
+/skynet account set LocalPilot testpassword
+/skynet account auto on
+/skynet server auto on
+```
+
+Use your disposable local test credentials instead of the examples. With
+both automatic preferences on, the plugin connects and logs in when you
+enter the game. It waits until the current character name is available.
+It attempts login once per connection; a failed login or manual logout
+does not cause another automatic login on that connection.
+
+You can use `/skynet account login` with no arguments to log in with the
+saved credentials. Use `/skynet account auto off` to stop automatic login.
+`/skynet account clear` removes the saved credentials and turns off
+automatic login without ending an active session.
+
+The account record is stored in VO's settings (section `skynet`, key
+`account_v1`). It includes the saved server address, username, game
+password and auto-login preference. Changing the server does not send
+the saved credentials to the new address. They become available again
+if you return to the original endpoint. Saving new credentials replaces
+the previous record.
+
+The password is reversibly encoded, not encrypted. Anyone who can
+read the VO configuration can recover it. Never save a website password
+or a VO password here. VO may also retain commands in its own history.
+The command joins password words with single spaces; the Lua API can
+accept the exact password string. The core does not print or publish
+the password.
 
 ### Server settings
 
@@ -106,7 +140,8 @@ addresses and host names are accepted. Disconnect first if a connection
 is active. Settings are saved together using VO's built-in
 `gkini.ReadString` and `gkini.WriteString` configuration API
 (section `skynet`, key `server_v1`). They load when the core starts
-and are shared across characters. They do not contain credentials.
+and are shared across characters. The server and automatic connection settings are separate from the
+account record.
 Use `/skynet server reset` to go back to the local default. Changing
 settings does not connect or reconnect.
 
