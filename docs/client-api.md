@@ -6,8 +6,8 @@ need to open its own socket or load the bundled libraries.
 
 This is a development API. It connects to the saved server using
 plain TCP and U32BE frames. The default is `127.0.0.1:6736`. Game login
-uses the current VO character and is restricted to local development.
-Do not send real passwords.
+uses the current VO character and supports website-managed accounts on
+public servers. Use separate game credentials; the connection is not encrypted.
 
 ## Functions
 
@@ -70,9 +70,8 @@ automatic connection even if the preference is on.
 After connecting and entering the game, call `Login(username, password)`
 with **game** credentials. It obtains the current name from VO using
 `GetPlayerName()` and sends `account.login` with that name. Callers do not
-supply a character name. Login is limited to the saved local destination
-(`127.0.0.1` or `localhost`) until remote game authentication is enabled.
-The command-based client is for disposable local test accounts; VO may
+supply a character name. Public login requires game credentials linked
+to a website-managed account. Never enter the website password here. VO may
 keep its own command history. Login with supplied credentials does not
 save them automatically.
 

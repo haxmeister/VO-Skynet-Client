@@ -67,7 +67,7 @@ Install the updated core, restart VO, and use:
 - `/skynet account set <username> <password>`: save game credentials for the current endpoint.
 - `/skynet account clear`: remove the saved login.
 - `/skynet account auto [on | off]`: view or set automatic login.
-- `/skynet account login [<username> <password>]`: authenticate a local game session
+- `/skynet account login [<username> <password>]`: authenticate a game session
   using the saved or supplied credentials and the current VO character.
 - `/skynet account logout`: clear the game login without closing the socket.
 - `/skynet disconnect`: close a connection or cancel a connection attempt.
@@ -78,10 +78,10 @@ late replies. Connection attempts and requests are never retried
 by the core. Nothing connects automatically when a player loads the
 plugin unless automatic connection is enabled and the player is in
 the game. If automatic login is also enabled and matching credentials
-are saved, the core makes one login attempt per connected session. Plain TCP is not encrypted;
-do not expose the development server publicly. Use the saved address
-of a trusted development server; remote authentication is not ready. Account login sends only game
-credentials to the local development endpoint. Players can explicitly
+are saved, the core makes one login attempt per connected session. Plain TCP
+is not encrypted. Public login requires a website-managed account. Use only
+the game credentials for the selected server, never the website or VO
+password. Players can explicitly
 save them using VO's settings; this does not encrypt them. The saved
 login is tied to the configured endpoint. The core resets its account
 identity when the connection closes.

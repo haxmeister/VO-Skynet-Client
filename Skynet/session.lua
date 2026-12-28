@@ -362,11 +362,8 @@ return function(Transport, make_timer, emit, settings)
         if attempt.account_state ~= "logged_out" then
             return nil, "Already logged in or an account request is pending"
         end
-        -- The server only permits development game login on loopback.
-        -- Never send a password to a remote plain-TCP endpoint in this step.
-        if attempt.host ~= "127.0.0.1" and string.lower(attempt.host) ~= "localhost" then
-            return nil, "Game login is local-only during development"
-        end
+        -- The selected server enforces website-managed login on public listeners.
+        -- Only game credentials belong on this unencrypted connection.
         if type(username) ~= "string" or #username < 3 or #username > 32
             or string.find(username, "[^A-Za-z0-9_]") then
             return nil, "Use a 3-32 character game username"

@@ -533,8 +533,19 @@ assert(api.SetServer("example.net", 6736))
 assert(api.Connect())
 account_socket = sockets[#sockets]
 account_socket:ready()
-assert(not api.Login("LocalPilot", password))
-assert(#account_socket.sent == 0 and api.GetAccount().state == "logged_out")
+assert(account_socket.host == "example.net" and account_socket.port == 6736)
+local remote_writes = writes
+assert(api.Login("LocalPilot", password))
+local remote_request = decode_last(account_socket, 0)
+assert(remote_request.action == "account.login" and remote_request.username == "LocalPilot"
+    and remote_request.password == password and remote_request.character_name == character_name)
+assert(api.GetAccount().state == "logging_in")
+account_socket:read(login_success)
+assert(api.GetAccount().state == "logged_in")
+assert(writes == remote_writes and not api.GetAccountSettings().saved)
+assert(api.Logout())
+account_socket:read(logout_success)
+assert(api.GetAccount().state == "logged_out" and api.Status().state == "connected")
 assert(api.Disconnect() and api.ResetServer())
 assert(api.Connect())
 account_socket = sockets[#sockets]
@@ -546,7 +557,7 @@ assert(api.Login("LocalPilot", password))
 assert(api.Status().state == "disconnected" and #account_socket.sent == 0)
 assert(api.GetAccount().state == "logged_out" and not last("REQUEST_RESULT").received)
 env.ProcessEvent("UNLOAD_INTERFACE", {})
-print("Account send failure, timeout, malformed reply, disconnect, local-only login and reentrant event cleanup: PASS")
+print("Account send failure, timeout, malformed reply, disconnect, remote manual login and reentrant event cleanup: PASS")
 
 -- Saved game credentials are bound to the configured endpoint. The INI
 -- encoding preserves exact bytes, but public queries/events expose no secret.
@@ -668,8 +679,8 @@ assert(not table.concat(messages, "\n"):find(persisted_secret, 1, true))
 env.ProcessEvent("UNLOAD_INTERFACE", {})
 print("Saved credentials, exact password bytes, write failures, automatic login, no retry, endpoint binding and clearing: PASS")
 
--- Opting in while a connection is already active starts one login;
--- a remote plain-TCP endpoint still cannot receive credentials.
+-- Opting in while a connection is already active starts one login.
+-- Remote credentials work only on their explicitly saved endpoint.
 saved.server_v1, saved.account_v1 = "127.0.0.1:6736", nil
 game_connected, character, character_name = true, 123, "Current Pilot"
 reload()
@@ -683,18 +694,50 @@ assert(decode_last(active_socket, 0).password == "test password")
 active_socket:read(login_failure)
 assert(api.Disconnect())
 assert(api.SetServer("remote.example.net", 6736))
-assert(api.SetCredentials("LocalPilot", "test password"))
+assert(not api.GetAccountSettings().matches_server)
+assert(api.Connect())
+active_socket = sockets[#sockets]
+active_socket:ready()
+assert(#active_socket.sent == 0 and not api.Login(), "local credentials must not reach remote endpoint")
+assert(api.Disconnect())
+local remote_password = "remote  game password"
+assert(api.SetCredentials("LocalPilot", remote_password))
 assert(not api.GetAccountSettings().auto_login)
 assert(api.SetAutoLogin(true))
 assert(api.Connect())
 active_socket = sockets[#sockets]
 active_socket:ready()
-assert(#active_socket.sent == 0 and api.GetAccount().state == "logged_out")
-assert(not api.Login())
+assert(active_socket.host == "remote.example.net" and active_socket.port == 6736)
+local remote_auto = decode_last(active_socket, 0)
+assert(remote_auto.action == "account.login" and remote_auto.username == "LocalPilot"
+    and remote_auto.password == remote_password and remote_auto.character_name == character_name)
+assert(api.GetAccount().state == "logging_in")
+active_socket:read(login_failure)
+local remote_offset = #table.concat(active_socket.sent)
 env.ProcessEvent("PLAYER_ENTERED_SECTOR", {})
-assert(#active_socket.sent == 0)
+assert(#table.concat(active_socket.sent) == remote_offset and api.GetAccount().state == "logged_out")
+assert(api.Login())
+assert(decode_last(active_socket, remote_offset).password == remote_password)
+active_socket:read(login_success)
+assert(api.GetAccount().state == "logged_in")
+assert(api.Disconnect())
+assert(api.SetServer("other.example.net", 6736))
+assert(not api.GetAccountSettings().matches_server and not api.GetAccountSettings().auto_login)
+assert(api.Connect())
+active_socket = sockets[#sockets]
+active_socket:ready()
+assert(#active_socket.sent == 0 and not api.Login(), "remote credentials must not reach a different host")
+assert(api.Disconnect() and api.SetServer("remote.example.net", 6736))
+assert(api.GetAccountSettings().auto_login)
+assert(api.Connect())
+active_socket = sockets[#sockets]
+active_socket:ready()
+assert(decode_last(active_socket, 0).password == remote_password)
+active_socket:read(login_success)
+assert(api.GetAccount().state == "logged_in")
+assert(not table.concat(messages, "\n"):find(remote_password, 1, true))
 env.ProcessEvent("UNLOAD_INTERFACE", {})
-print("Automatic login on active connection and remote development guard: PASS")
+print("Automatic login on active connection, remote login and endpoint binding: PASS")
 
 -- Reload while playing: both saved preferences are available before the
 -- first socket connects. A corrupt endpoint cannot use fallback credentials.

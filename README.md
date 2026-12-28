@@ -7,7 +7,7 @@ It will not need RmlUi or IUP.
 The optional RmlUi interface lives at
 https://github.com/haxmeister/VO-Skynet-RmlUi.
 
-## Current step: saved game login
+## Current step: remote game login
 
 This branch contains our TCP library and a strict port of Lunajson
 1.2.4 that does not use metatables. The strict port passed 47 compatibility
@@ -50,7 +50,7 @@ To test live communication, start the updated local SkyNet server
 | `/skynet account set <username> <password>` | Saves game credentials for the current server. |
 | `/skynet account clear` | Clears saved game credentials and turns off automatic login. |
 | `/skynet account auto [on/off]` | Shows or saves the automatic login preference. |
-| `/skynet account login [<username> <password>]` | Logs in with saved or supplied game credentials and the current VO character (local test). |
+| `/skynet account login [<username> <password>]` | Logs in with saved or supplied game credentials and the current VO character. |
 | `/skynet account logout` | Logs out without closing the connection. |
 | `/skynet disconnect` | Closes the connection. |
 
@@ -87,8 +87,20 @@ login prints the character name. Logout leaves the TCP connection open.
 Login failure does not disconnect a working connection, so you can try
 again. Closing the connection or leaving the game clears the account state.
 
-Only local destinations (`127.0.0.1` or `localhost`) permit login in this
-step. A manual login with supplied credentials does not save them.
+### Connect to the public Skynet server
+
+Create your website and separate game credentials at
+https://skynet.intergalactic-trade.org/. Disconnect from the current
+server first, if connected. In VO, run:
+
+```text
+/skynet server set skynet.intergalactic-trade.org 6736
+/skynet connect
+```
+
+Wait for Connected and log in using your game username and password,
+not your website password. Public game login requires a website-managed
+account. A manual login with supplied credentials does not save them.
 
 ### Saved game credentials and automatic login
 
@@ -100,7 +112,7 @@ To avoid typing your game credentials every time, save them once:
 /skynet server auto on
 ```
 
-Use your disposable local test credentials instead of the examples. With
+Use the game credentials for your selected server instead of the examples. With
 both automatic preferences on, the plugin connects and logs in when you
 enter the game. It waits until the current character name is available.
 It attempts login once per connection; a failed login or manual logout
@@ -135,7 +147,7 @@ the plugin:
 /skynet server
 ```
 
-Use the address and port of your own development server. IPv4
+Use the address and port of the Skynet server you trust. IPv4
 addresses and host names are accepted. Disconnect first if a connection
 is active. Settings are saved together using VO's built-in
 `gkini.ReadString` and `gkini.WriteString` configuration API
@@ -161,8 +173,9 @@ until a new game session or an explicit connection request. A
 failed connection is not automatically retried. If the saved
 server address is invalid, automatic connection is skipped.
 
-The transport is still plain TCP, not TLS. Use only a trusted
-development server; never send real passwords over this connection.
+The game transport is plain TCP, not TLS. Someone who intercepts it can
+read game credentials and messages. Never use your website password, VO
+password or a password from another service as a Skynet game password.
 
 Chat messages have an orange [Skynet] label, white normal text, and red
 error text. This uses VO's existing chat window, not RmlUi or IUP.
