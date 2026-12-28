@@ -5,8 +5,9 @@ can use its Lua functions and listen for game events. It does not
 need to open its own socket or load the bundled libraries.
 
 This is a development API. It connects to the saved server using
-plain TCP and U32BE frames. The default is `127.0.0.1:6736`. Login and character selection
-are not wired to game commands yet. Do not send real passwords.
+plain TCP and U32BE frames. The default is `127.0.0.1:6736`. Game login
+uses the current VO character and is restricted to local development.
+Do not send real passwords.
 
 ## Functions
 
@@ -18,7 +19,10 @@ its functions; they do not take a self argument.
 | --- | --- |
 | `SkynetClient.Connect()` | true if an attempt started, or nil and an error if rejected |
 | `SkynetClient.Disconnect()` | true, or nil and an error if there is no connection |
-| `SkynetClient.Status()` | A new table with the connection state, connection ID (if active), host, port and pending request count |
+| `SkynetClient.Status()` | A new table with the connection state, connection ID (if active), host, port, pending request count and account_state |
+| `SkynetClient.Login(username, password)` | A local login request ID, or nil and an error |
+| `SkynetClient.Logout()` | A local logout request ID, or nil and an error |
+| `SkynetClient.GetAccount()` | A new table with account state, connection ID (if active), and player and character identities when known |
 | `SkynetClient.GetServer()` | A new table with the saved host and port |
 | `SkynetClient.SetServer(host, port)` | true if saved, or nil and an error if rejected |
 | `SkynetClient.ResetServer()` | true if the default server was saved, or nil and an error |
@@ -31,7 +35,8 @@ its functions; they do not take a self argument.
 A successful Connect return does not mean the socket is connected
 yet. Wait for the connected state. Both connecting and connected
 attempts can be canceled. Automatic connection is off by default.
-Logout, game server disconnect and interface unload close the socket.
+Leaving the VO character, game server disconnect and interface unload close
+the socket. Skynet account logout keeps the socket open.
 
 Settings use VO's built-in gkini configuration API. A host and port
 are saved together under section `skynet`, key `server_v1`.
@@ -54,6 +59,35 @@ disconnect is respected until a new game session or an explicit
 connection request. Disabling automatic connection does not disconnect.
 If the stored endpoint cannot be read or validated, the core skips
 automatic connection even if the preference is on.
+
+### Game account login
+
+After connecting and entering the game, call `Login(username, password)`
+with **game** credentials. It obtains the current name from VO using
+`GetPlayerName()` and sends `account.login` with that name. Callers do not
+supply a character name. Login is limited to the saved local destination
+(`127.0.0.1` or `localhost`) until remote game authentication is enabled.
+There is no credential storage or automatic login in this step. The
+command-based client is for disposable local test accounts; VO may keep
+its own command history.
+
+Use `GetAccount()` or the ACCOUNT event to see the result. A login request
+ID only means the request started. Account state is one of `logged_out`,
+`logging_in`, `logged_in`, or `logging_out`. A successful login includes
+`player = {id, username}` and `character = {id, player_id, name}`.
+These are Skynet IDs and names, not proof of VO character ownership.
+Player and character fields are absent when logged out. They remain
+available during logout until the server confirms it. The core serializes
+login and logout and resets identity on disconnect.
+
+Use `Logout()` to end the Skynet login without disconnecting. The generic
+Request function does not accept account login, logout, registration or
+character selection (or their expected reply actions); the core owns
+identity. Account setup is handled outside the game client. Other account
+queries such as `account.status` may use Request. Wait for a successful
+login before sending authenticated RPCs.
+
+### General requests
 
 Example request, once connected:
 
@@ -90,7 +124,8 @@ be treated as read-only, including nested message tables.
 | --- | --- |
 | `SKYNET_CLIENT_READY` | version |
 | `SKYNET_CLIENT_SETTINGS` | host, port, auto_connect after a successful save |
-| `SKYNET_CLIENT_STATE` | state, connection_id, host, port, pending, auto_connect; reason and failed on disconnect |
+| `SKYNET_CLIENT_STATE` | state, connection_id, host, port, pending, auto_connect, account_state; reason and failed on disconnect |
+| `SKYNET_CLIENT_ACCOUNT` | state, connection_id, player and character when known, optional reason |
 | `SKYNET_CLIENT_MESSAGE` | connection_id, action, message (decoded server object) |
 | `SKYNET_CLIENT_REQUEST_RESULT` | connection_id, request_id, action, reply_action, received, message when received or reason on failure |
 
@@ -99,6 +134,12 @@ IDs are local to this run of the core. Use connection IDs to
 distinguish events from old connections. An API call may produce
 events before it returns (for example, a synchronous socket error).
 The state event is sent after the core has changed its state.
+ACCOUNT reports changes to account state before the matching
+REQUEST_RESULT, if any. Reasons include `login rejected`,
+`logout rejected`, `logout complete`, `request not sent`, and
+`disconnected`. Account snapshots are copies; passwords are not included.
+An invalid successful identity reply closes the connection instead of
+installing an incomplete identity.
 
 Every complete valid server message produces a MESSAGE event,
 including replies and unsolicited updates. A matched reply also
@@ -122,7 +163,7 @@ RegisterEvent(listener, "SKYNET_CLIENT_STATE")
 RegisterEvent(listener, "SKYNET_CLIENT_MESSAGE")
 ```
 
-UI plugins that load later should also read `Status()` rather
+UI plugins that load later should also read `Status()` and `GetAccount()` rather
 than relying only on a READY event. Keep the interface separate;
 the core does not require either UI toolkit.
 

@@ -7,7 +7,7 @@ It will not need RmlUi or IUP.
 The optional RmlUi interface lives at
 https://github.com/haxmeister/VO-Skynet-RmlUi.
 
-## Current step: persistent connection and settings
+## Current step: local game account login
 
 This branch contains our TCP library and a strict port of Lunajson
 1.2.4 that does not use metatables. The strict port passed 47 compatibility
@@ -46,12 +46,50 @@ To test live communication, start the updated local SkyNet server
 | `/skynet server auto [on/off]` | Shows or saves the automatic connection preference. |
 | `/skynet status` | Shows connection state and pending requests. |
 | `/skynet ping` | Sends a public system ping on the open connection. |
+| `/skynet account` | Shows the current account status. |
+| `/skynet account login <username> <password>` | Logs in using game credentials and the current VO character (local test). |
+| `/skynet account logout` | Logs out without closing the connection. |
 | `/skynet disconnect` | Closes the connection. |
 
 Wait for the Connected message before sending a ping. You can ping
 more than once without reconnecting. On a timeout, the client closes
 the connection and reports an error. It does not send credentials
 automatically or retry a failed connection on its own.
+
+### Test game account login
+
+Start the local development server with a test database. Create a disposable
+development account using the desktop test client, or use an existing local
+test account. Do not use your website password or your VO password.
+
+Enter the game as a character, then run:
+
+```text
+/skynet server reset
+/skynet connect
+```
+
+Wait for Connected, then run (replace these example credentials with your
+own disposable local test credentials):
+
+```text
+/skynet account login LocalPilot testpassword
+/skynet account
+/skynet account logout
+/skynet account
+```
+
+The server associates the current VO character automatically. A successful
+login prints the character name. Logout leaves the TCP connection open.
+Login failure does not disconnect a working connection, so you can try
+again. Closing the connection or leaving the game clears the account state.
+
+Only local destinations (`127.0.0.1` or `localhost`) permit login in this
+step. The core does not save, print or publish the entered password.
+VO may retain slash commands in its own history, so use disposable
+passwords only. The command joins password words with single spaces;
+the Lua API can accept the exact password string. Automatic connection
+does not log in automatically yet.
 
 ### Server settings
 
@@ -119,7 +157,7 @@ and [Lunajson's source details](JSON/UPSTREAM.md) for the pinned versions.
 
 ## Design
 
-The core will own TCP communication, JSON messages, RPC calls, and the
+The core owns TCP communication, JSON messages, RPC calls, and the
 game session. Slash commands use the same session as the public API for optional
 interface plugins. The core will never depend on a graphical interface.
 

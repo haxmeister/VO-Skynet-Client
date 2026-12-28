@@ -75,7 +75,7 @@ local settings, settings_warning, auto_warning = dofile("Skynet/settings.lua")(
 if settings_warning then report_error(settings_warning) end
 if auto_warning then report_error(auto_warning) end
 
--- A persistent development session. No credentials or retry loop.
+-- A persistent development session. No stored credentials or retry loop.
 -- All modules are loaded during initialization.
 local session
 local in_game, auto_attempted, unloading, initialized = false, false, false, false
@@ -89,6 +89,20 @@ local function emit(name, data)
             report_error("Disconnected: " .. tostring(data.reason))
         else
             report("Disconnected: " .. tostring(data.reason))
+        end
+    elseif name == "SKYNET_CLIENT_ACCOUNT" then
+        if data.reason == "login rejected" then
+            report_error("Login failed. Check your game credentials.")
+        elseif data.reason == "logout rejected" then
+            report_error("Account logout failed")
+        elseif data.reason == "logout complete" then
+            report("Logged out of Skynet")
+        elseif data.state == "logging_in" then
+            report("Logging in to Skynet")
+        elseif data.state == "logging_out" then
+            report("Logging out of Skynet")
+        elseif data.state == "logged_in" and not data.reason then
+            report("Logged in as " .. data.character.name)
         end
     elseif name == "SKYNET_CLIENT_REQUEST_RESULT" and data.action == "system.ping" then
         if data.received then
@@ -173,6 +187,48 @@ local function ping()
     if not id then report_error("Ping failed: " .. tostring(err)) end
 end
 
+-- Ask VO for its current character, not a name supplied by the command
+-- or an optional UI. The old Skynet plugin uses GetPlayerName() for this.
+local function login(username, password)
+    if session.Status().state ~= "connected" then return nil, "not connected" end
+    if not already_in_game() then return nil, "Enter the game before logging in to Skynet" end
+    local ok, name = pcall(function() return GetPlayerName() end)
+    if not ok or type(name) ~= "string" or name == "" then
+        return nil, "Current game character unavailable"
+    end
+    return session.Login(username, password, name)
+end
+
+local function account_command(args)
+    if not ready() then return end
+    local action = args[2] and string.lower(args[2]) or "status"
+    if action == "status" and not args[3] then
+        local account = session.GetAccount()
+        if account.state == "logged_in" then
+            report("Account: " .. account.player.username .. " (" .. account.character.name .. ")")
+        elseif account.state == "logging_in" then
+            report("Account: Logging in")
+        elseif account.state == "logging_out" then
+            report("Account: Logging out")
+        else
+            report("Account: Logged out")
+        end
+        return
+    end
+    local id, err
+    if action == "login" and args[3] and args[4] then
+        -- VO supplies words, not the original input string. Preserve single
+        -- spaces between words; a UI can pass the exact password to Login.
+        id, err = login(args[3], table.concat(args, " ", 4))
+    elseif action == "logout" and not args[3] then
+        id, err = session.Logout()
+    else
+        report_error("Usage: /skynet account [status | login <username> <password> | logout]")
+        return
+    end
+    if not id then report_error(err) end
+end
+
 local function show_server()
     local server = settings.GetServer()
     report("Server: " .. server.host .. ":" .. server.port)
@@ -225,6 +281,9 @@ local function help()
     report("/skynet disconnect - Close the connection")
     report("/skynet status - Show connection status")
     report("/skynet ping - Test the connection")
+    report("/skynet account - Show account status")
+    report("/skynet account login <username> <password> - Game login (local test)")
+    report("/skynet account logout - End game login")
     report("/skynet test json - Test the JSON codec")
     report("/skynet test framing - Test message framing")
     report("/skynet help - Show this list")
@@ -246,6 +305,10 @@ RegisterUserCommand("skynet", function(_, args)
     local name = string.lower(args[1])
     if name == "server" then
         server_command(args)
+        return
+    end
+    if name == "account" then
+        account_command(args)
         return
     end
     if name == "test" then
@@ -292,6 +355,7 @@ if session then
         version = 1,
         Connect = session.Connect, Disconnect = session.Disconnect,
         Status = session.Status, Request = session.Request,
+        Login = login, Logout = session.Logout, GetAccount = session.GetAccount,
         GetServer = session.GetServer, SetServer = session.SetServer,
         ResetServer = session.ResetServer,
         GetAutoConnect = session.GetAutoConnect, SetAutoConnect = set_auto_connect,

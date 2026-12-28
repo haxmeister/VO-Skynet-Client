@@ -4,7 +4,7 @@ local registered, listeners, events, timers = {}, {}, {}, {}
 local socket_api, sockets = dofile("tests/mock_tcp_socket.lua")()
 local messages = {}
 local saved, write_mode, writes = {}, nil, 0
-local game_connected, character = false, 0
+local game_connected, character, character_name = false, 0, nil
 local env
 local load, globals = restricted({
     print = function(message)
@@ -27,6 +27,7 @@ local load, globals = restricted({
     },
     IsConnected = function() return game_connected end,
     GetCharacterID = function() return character end,
+    GetPlayerName = function() return character_name end,
     RegisterUserCommand = function(name, callback)
         assert(type(callback) == "function" and not registered[name])
         registered[name] = callback
@@ -418,3 +419,128 @@ reload()
 assert(not api.GetAutoConnect() and api.Status().state == "disconnected")
 env.ProcessEvent("UNLOAD_INTERFACE", {})
 print("Automatic connection opt-in, reload, login, logout, failure and manual disconnect: PASS")
+
+-- Account commands use the current VO character. Only the typed API changes
+-- identity, and account state is tied to a single connection.
+env.ProcessEvent("UNLOAD_INTERFACE", {})
+saved.server_v1, saved.auto_connect_v1 = "127.0.0.1:6736", "0"
+game_connected, character, character_name = false, 0, nil
+reload()
+assert(api.GetAccount().state == "logged_out")
+assert(not api.Login("LocalPilot", "test password"))
+assert(api.Connect())
+local account_socket = sockets[#sockets]
+account_socket:ready()
+assert(not api.Login("LocalPilot", "test password"))
+game_connected, character = true, 123
+env.ProcessEvent("PLAYER_ENTERED_GAME", {})
+assert(not api.Login("LocalPilot", "test password"))
+character_name = "Current Pilot"
+assert(not api.Login("bad username", "test password"))
+assert(not api.Login("LocalPilot", ""))
+assert(not api.Request({action="account.login", username="LocalPilot", password="test"}, "account.login_result"))
+assert(not api.Request({action="account.logout"}, "account.logout_result"))
+assert(not api.Request({action="account.register"}, "account.register_result"))
+assert(not api.Request({action="account.character_select"}, "account.character_select_result"))
+assert(not api.Request({action="system.ping"}, "account.login_result"))
+assert(#account_socket.sent == 0 and api.GetAccount().state == "logged_out")
+local json = dofile("JSON/lunajson/adapter.lua")(
+    dofile("JSON/lunajson/decoder.lua"), dofile("JSON/lunajson/encoder.lua"))
+local function decode_last(socket, offset)
+    local bytes = table.concat(socket.sent):sub(offset + 1)
+    local message, _, err = json.decode(bytes:sub(5))
+    assert(not err and #bytes >= 5, err)
+    return message
+end
+local login_failure = wire('{"action":"account.login_result","ok":0,"error":"Invalid username or password"}')
+local login_success = wire('{"action":"account.login_result","ok":1,"player":{"id":7,"username":"LocalPilot"},"character":{"id":9,"player_id":7,"name":"Current Pilot"}}')
+local logout_success = wire('{"action":"account.logout_result","ok":1}')
+local old_writes = writes
+local password = "disposable game password"
+command("account", "login", "LocalPilot", "disposable", "game", "password")
+local request = decode_last(account_socket, 0)
+assert(request.action == "account.login" and request.username == "LocalPilot"
+    and request.password == password and request.character_name == character_name)
+assert(api.GetAccount().state == "logging_in" and api.Status().account_state == "logging_in")
+assert(last("ACCOUNT").state == "logging_in")
+assert(not api.Login("LocalPilot", password) and not api.Logout())
+account_socket:read(login_failure)
+assert(api.GetAccount().state == "logged_out" and api.Status().pending == 0)
+assert(last("ACCOUNT").reason == "login rejected")
+assert(messages[#messages] == orange .. red .. " Login failed. Check your game credentials." .. white)
+account_socket:read(login_success) -- no matching request; no new account state
+assert(api.GetAccount().state == "logged_out")
+local offset = #table.concat(account_socket.sent)
+local exact = "test  exact password"
+local login_id = assert(api.Login("LocalPilot", exact))
+assert(decode_last(account_socket, offset).password == exact)
+account_socket:read(login_success)
+assert(api.GetAccount().state == "logged_in" and api.Status().account_state == "logged_in")
+assert(last("REQUEST_RESULT").request_id == login_id and last("REQUEST_RESULT").received)
+assert(last("ACCOUNT").character.name == character_name)
+assert(messages[#messages] == orange .. white .. " Logged in as Current Pilot" .. white)
+local identity = api.GetAccount()
+assert(identity.player.id == 7 and identity.character.id == 9)
+identity.character.name = "tampered"
+last("ACCOUNT").player.username = "tampered"
+assert(api.GetAccount().player.username == "LocalPilot" and api.GetAccount().character.name == character_name)
+command("account", "status")
+assert(messages[#messages] == orange .. white .. " Account: LocalPilot (Current Pilot)" .. white)
+assert(not api.Login("LocalPilot", exact))
+offset = #table.concat(account_socket.sent)
+command("account", "logout")
+assert(decode_last(account_socket, offset).action == "account.logout")
+assert(api.GetAccount().state == "logging_out")
+account_socket:read(wire('{"action":"account.logout_result","ok":0}'))
+assert(api.GetAccount().state == "logged_in" and last("ACCOUNT").reason == "logout rejected")
+assert(api.Logout())
+account_socket:read(logout_success)
+assert(api.GetAccount().state == "logged_out" and not api.GetAccount().player)
+assert(api.Status().state == "connected" and messages[#messages] == orange .. white .. " Logged out of Skynet" .. white)
+assert(writes == old_writes and not table.concat(messages, "\n"):find(password, 1, true))
+assert(not table.concat(messages, "\n"):find(exact, 1, true))
+print("Account login, current VO character, logout, status, safe identity copies and no credential saves: PASS")
+
+-- An invalid UTF-8 password is a send rejection, not a half-login.
+assert(not api.Login("LocalPilot", "\255"))
+assert(api.GetAccount().state == "logged_out" and api.Status().pending == 0)
+assert(api.Login("LocalPilot", password))
+local old_login_timer = timers[#timers]
+old_login_timer:fire()
+assert(api.Status().state == "disconnected" and api.GetAccount().state == "logged_out")
+assert(not last("REQUEST_RESULT").received and last("ACCOUNT").reason == "disconnected")
+assert(api.Connect())
+account_socket = sockets[#sockets]
+account_socket:ready()
+assert(api.Login("LocalPilot", password))
+old_login_timer:fire()
+assert(api.GetAccount().state == "logging_in")
+account_socket:read(wire('{"action":"account.login_result","ok":1,"player":{"id":7,"username":"LocalPilot"}}'))
+assert(api.Status().state == "disconnected" and api.GetAccount().state == "logged_out")
+assert(last("STATE").reason == "invalid account reply")
+assert(not last("REQUEST_RESULT").received)
+assert(api.Connect())
+account_socket = sockets[#sockets]
+account_socket:ready()
+assert(api.Login("LocalPilot", password))
+account_socket:read(login_success)
+env.ProcessEvent("PLAYER_LOGGED_OUT", {})
+assert(api.Status().state == "disconnected" and not api.GetAccount().character)
+assert(api.SetServer("example.net", 6736))
+assert(api.Connect())
+account_socket = sockets[#sockets]
+account_socket:ready()
+assert(not api.Login("LocalPilot", password))
+assert(#account_socket.sent == 0 and api.GetAccount().state == "logged_out")
+assert(api.Disconnect() and api.ResetServer())
+assert(api.Connect())
+account_socket = sockets[#sockets]
+account_socket:ready()
+env.RegisterEvent({SKYNET_CLIENT_ACCOUNT = function(_, _, data)
+    if data.state == "logging_in" then api.Disconnect() end
+end}, "SKYNET_CLIENT_ACCOUNT")
+assert(api.Login("LocalPilot", password))
+assert(api.Status().state == "disconnected" and #account_socket.sent == 0)
+assert(api.GetAccount().state == "logged_out" and not last("REQUEST_RESULT").received)
+env.ProcessEvent("UNLOAD_INTERFACE", {})
+print("Account send failure, timeout, malformed reply, disconnect, local-only login and reentrant event cleanup: PASS")

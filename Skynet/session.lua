@@ -21,6 +21,29 @@ return function(Transport, make_timer, emit, settings)
         return ok and result ~= false
     end
 
+    -- Account identity belongs to a single TCP connection. Return fresh
+    -- scalar-only copies so a UI cannot alter the core's identity.
+    local function account_snapshot(attempt)
+        local player, character = attempt and attempt.player, attempt and attempt.character
+        return {
+            state = attempt and attempt.account_state or "logged_out",
+            connection_id = attempt and attempt.id or nil,
+            player = player and {id = player.id, username = player.username} or nil,
+            character = character and {id = character.id, player_id = character.player_id,
+                name = character.name} or nil,
+        }
+    end
+
+    function session.GetAccount()
+        return account_snapshot(active)
+    end
+
+    local function account_changed(attempt, reason)
+        local data = account_snapshot(attempt)
+        data.reason = reason
+        notify("ACCOUNT", data)
+    end
+
     local function snapshot(attempt, state)
         local count = 0
         if attempt then
@@ -32,6 +55,7 @@ return function(Transport, make_timer, emit, settings)
             connection_id = attempt and attempt.id or nil,
             host = endpoint.host, port = endpoint.port, pending = count,
             auto_connect = settings.GetAutoConnect(),
+            account_state = attempt and attempt.account_state or "logged_out",
         }
     end
 
@@ -96,14 +120,60 @@ return function(Transport, make_timer, emit, settings)
         attempt.timer = nil
         local pending = attempt.pending
         attempt.pending = {}
+        local had_account = attempt.account_state ~= "logged_out"
+        attempt.account_state, attempt.player, attempt.character = "logged_out", nil, nil
         for _, request in pairs(pending) do kill(request.timer) end
         attempt.transport:Disconnect()
         local data = snapshot(attempt, "disconnected")
         data.reason, data.failed = reason, failed
         notify("STATE", data)
+        if had_account then account_changed(attempt, "disconnected") end
         for _, request in pairs(pending) do
             result(attempt, request, false, nil, reason)
         end
+    end
+
+    local function positive_id(value)
+        return type(value) == "number" and value >= 1
+            and value <= 9007199254740991 and value == math.floor(value)
+    end
+
+    local function nonempty(value)
+        return type(value) == "string" and #value > 0
+    end
+
+    -- Only matched account operations may change identity. A successful
+    -- game login must return both the player and the selected character.
+    local function apply_account_reply(attempt, request, message)
+        if message.ok ~= 1 and message.ok ~= true
+            and message.ok ~= 0 and message.ok ~= false then
+            return false
+        end
+        local success = message.ok == 1 or message.ok == true
+        if request.identity == "login" then
+            if not success then
+                attempt.account_state = "logged_out"
+                return true, "login rejected"
+            end
+            local player, character = message.player, message.character
+            if type(player) ~= "table" or type(character) ~= "table"
+                or not positive_id(player.id) or not nonempty(player.username)
+                or not positive_id(character.id) or character.player_id ~= player.id
+                or not nonempty(character.name) then
+                return false
+            end
+            attempt.player = {id = player.id, username = player.username}
+            attempt.character = {id = character.id, player_id = character.player_id,
+                name = character.name}
+            attempt.account_state = "logged_in"
+        elseif success then
+            attempt.account_state, attempt.player, attempt.character = "logged_out", nil, nil
+            return true, "logout complete"
+        else
+            attempt.account_state = "logged_in"
+            return true, "logout rejected"
+        end
+        return true
     end
 
     function session.Connect()
@@ -115,7 +185,7 @@ return function(Transport, make_timer, emit, settings)
         local endpoint = settings.GetServer()
         local attempt = {
             id = connection_id, state = "connecting", pending = {}, timer = timer,
-            host = endpoint.host, port = endpoint.port,
+            host = endpoint.host, port = endpoint.port, account_state = "logged_out",
         }
         attempt.transport = Transport.new({
             onConnect = function()
@@ -130,8 +200,18 @@ return function(Transport, make_timer, emit, settings)
                 local action = message.action
                 local request = attempt.pending[action]
                 if request then
+                    local reason
+                    if request.identity then
+                        local valid
+                        valid, reason = apply_account_reply(attempt, request, message)
+                        if not valid then
+                            finish(attempt, "invalid account reply", true)
+                            return
+                        end
+                    end
                     attempt.pending[action] = nil
                     kill(request.timer)
+                    if request.identity then account_changed(attempt, reason) end
                     result(attempt, request, true, message)
                 end
                 -- All messages, including unsolicited updates, are events.
@@ -177,7 +257,7 @@ return function(Transport, make_timer, emit, settings)
 
     -- The caller names the expected reply. Local IDs are not sent on the
     -- wire. At most one request may wait for a particular action.
-    function session.Request(message, reply_action)
+    local function request_message(message, reply_action, identity)
         local attempt = active
         if not attempt or attempt.state ~= "connected" then
             return nil, "not connected"
@@ -193,6 +273,7 @@ return function(Transport, make_timer, emit, settings)
         request_id = request_id + 1
         local request = {
             id = request_id, action = message.action, reply = reply_action, timer = timer,
+            identity = identity,
         }
         attempt.pending[reply_action] = request
         if not arm(timer, function()
@@ -206,6 +287,15 @@ return function(Transport, make_timer, emit, settings)
             kill(timer)
             return nil, "cannot start request timer"
         end
+        local previous_state = attempt.account_state
+        if identity then
+            attempt.account_state = identity == "login" and "logging_in" or "logging_out"
+            account_changed(attempt)
+            -- An event listener can disconnect during notification.
+            if active ~= attempt or attempt.pending[reply_action] ~= request then
+                return request.id
+            end
+        end
         local sent, err = attempt.transport:Send(message)
         if not sent then
             if active ~= attempt or attempt.pending[reply_action] ~= request then
@@ -214,9 +304,65 @@ return function(Transport, make_timer, emit, settings)
             end
             attempt.pending[reply_action] = nil
             kill(timer)
+            if identity then
+                attempt.account_state = previous_state
+                account_changed(attempt, "request not sent")
+                return nil, "could not send account request"
+            end
             return nil, err or "send rejected"
         end
         return request.id
+    end
+
+    local identity_actions = {
+        ["account.login"] = true, ["account.logout"] = true,
+        ["account.register"] = true, ["account.character_select"] = true,
+    }
+    local identity_replies = {
+        ["account.login_result"] = true, ["account.logout_result"] = true,
+        ["account.register_result"] = true, ["account.character_select_result"] = true,
+    }
+
+    function session.Request(message, reply_action)
+        if (type(message) == "table" and identity_actions[message.action])
+            or (type(reply_action) == "string" and identity_replies[reply_action]) then
+            return nil, "Use the game account API for identity operations"
+        end
+        return request_message(message, reply_action)
+    end
+
+    function session.Login(username, password, character_name)
+        local attempt = active
+        if not attempt or attempt.state ~= "connected" then return nil, "not connected" end
+        if attempt.account_state ~= "logged_out" then
+            return nil, "Already logged in or an account request is pending"
+        end
+        -- The server only permits development game login on loopback.
+        -- Never send a password to a remote plain-TCP endpoint in this step.
+        if attempt.host ~= "127.0.0.1" and string.lower(attempt.host) ~= "localhost" then
+            return nil, "Game login is local-only during development"
+        end
+        if type(username) ~= "string" or #username < 3 or #username > 32
+            or string.find(username, "[^A-Za-z0-9_]") then
+            return nil, "Use a 3-32 character game username"
+        end
+        if not nonempty(password) or #password > 1024 then
+            return nil, "Enter a game password"
+        end
+        if not nonempty(character_name) then return nil, "Current game character unavailable" end
+        return request_message({
+            action = "account.login", username = username, password = password,
+            character_name = character_name,
+        }, "account.login_result", "login")
+    end
+
+    function session.Logout()
+        local attempt = active
+        if not attempt or attempt.state ~= "connected" then return nil, "not connected" end
+        if attempt.account_state ~= "logged_in" then
+            return nil, "Not logged in or an account request is pending"
+        end
+        return request_message({action = "account.logout"}, "account.logout_result", "logout")
     end
 
     return session
