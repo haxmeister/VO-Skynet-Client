@@ -52,6 +52,8 @@ To test live communication, start the updated local SkyNet server
 | `/skynet account auto [on/off]` | Shows or saves the automatic login preference. |
 | `/skynet account login [<username> <password>]` | Logs in with saved or supplied game credentials and the current VO character. |
 | `/skynet account logout` | Logs out without closing the connection. |
+| `/skynet settings` | Shows the current server-backed account and character settings. |
+| `/skynet settings refresh` | Requests fresh plugin settings from the server. |
 | `/skynet disconnect` | Closes the connection. |
 
 Wait for the Connected message before sending a ping. You can ping
@@ -136,6 +138,28 @@ or a VO password here. VO may also retain commands in its own history.
 The command joins password words with single spaces; the Lua API can
 accept the exact password string. The core does not print or publish
 the password.
+
+### Server-backed plugin preferences
+
+After logging in, the plugin automatically reads the preferences stored
+on the server. Run:
+
+```text
+/skynet settings
+/skynet settings refresh
+```
+
+The first command shows the current snapshot. The second requests
+fresh values. Website changes notify the connected plugin and it
+refreshes automatically. The snapshot is only kept in memory for
+the current login. It is cleared on logout or disconnect.
+
+The initial preferences are public and alliance chat display (account
+wide), and target-standing display (per character). The core makes
+these values available for future interface plugins; the display
+features themselves are not implemented yet. No UI toolkit is required.
+Settings are changed through the website API; the website controls are
+the next step. Use the updated server with the settings API.
 
 ### Server settings
 

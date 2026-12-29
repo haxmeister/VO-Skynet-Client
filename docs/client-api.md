@@ -22,6 +22,8 @@ its functions; they do not take a self argument.
 | `SkynetClient.Status()` | A new table with the connection state, connection ID (if active), host, port, pending request count and account_state |
 | `SkynetClient.Login(username, password)` or `SkynetClient.Login()` | A local login request ID, or nil and an error |
 | `SkynetClient.GetAccountSettings()` | A new table with saved, matches_server, username (if matched), and auto_login |
+| `SkynetClient.GetRemoteSettings()` | A new snapshot of the current server settings state and preferences |
+| `SkynetClient.RefreshRemoteSettings()` | true if a refresh was requested (may be queued), or nil and an error if not logged in |
 | `SkynetClient.SetCredentials(username, password)` | true if saved, or nil and an error |
 | `SkynetClient.ClearCredentials()` | true if cleared, or nil and an error |
 | `SkynetClient.SetAutoLogin(enabled)` | true if saved, or nil and an error |
@@ -123,6 +125,63 @@ The core attempts automatic login at most once per connection and
 never retries a rejected login. Manual login and logout take priority;
 use Login() again or reconnect to try again.
 
+### Remote plugin settings
+
+The server stores account and character preferences. They are **not**
+the local connection and login settings. The core reads them
+automatically after a successful manual or automatic login. When the
+server sends `settings.invalidated`, the core requests a fresh
+snapshot. No setting values need to be stored using gkini.
+
+`GetRemoteSettings()` returns a new table with:
+
+- `state`: `not_logged_in`, `loading`, `ready`, or `error`.
+- `connection_id`: local connection ID when active.
+- `character_id`: the selected Skynet character ID while logged in.
+- `account`: present only when ready. Boolean `show_public_chat` and
+  `show_alliance_chat`.
+- `character`: present only when ready. Boolean `show_target_standing`.
+- `reason`: an explanation when a refresh fails.
+
+The server sends 0/1 (or JSON booleans); the core converts those to Lua
+false/true. All settings are present when ready. A missing or invalid
+required value, or a reply for another character, is an error. Extra
+settings from a newer server are ignored until the core supports them.
+
+Read the current snapshot when an interface plugin loads. Listen for
+`SKYNET_CLIENT_REMOTE_SETTINGS` to receive later changes. For example:
+
+```lua
+local listener = {}
+function listener:SKYNET_CLIENT_REMOTE_SETTINGS(event, data)
+    if data.state == "ready" then
+        -- Pass data.account and data.character to your own display code.
+    end
+end
+RegisterEvent(listener, "SKYNET_CLIENT_REMOTE_SETTINGS")
+```
+
+The core clears the old snapshot before refreshing, on logout, and on
+disconnect. It does not publish a stale response if another invalidation
+arrived while the read was pending. Multiple such notifications request
+just one follow-up read. A background read waits for already-pending RPCs
+to finish. The server may reject other identity-scoped requests sent
+while a settings read is in progress; wait for that read to finish
+before retrying them. Ping is unaffected. A rejected logout refreshes
+the current settings again. Successful logout keeps the TCP connection
+and retires an outstanding settings read.
+
+Use `RefreshRemoteSettings()` or `/skynet settings refresh` to request
+a manual refresh, for example after a server error. A received error
+does not disconnect; a request timeout follows the core's existing
+connection-close policy. Update the server before using this version
+of the plugin. The generic Request API does not send settings reads
+or writes; settings changes belong on the website.
+
+These initial display preferences are available through the API and
+slash command, but the chat and target-standing interfaces that use
+them have not been implemented yet.
+
 ### General requests
 
 Example request, once connected:
@@ -159,7 +218,8 @@ be treated as read-only, including nested message tables.
 | Event | Data fields |
 | --- | --- |
 | `SKYNET_CLIENT_READY` | version |
-| `SKYNET_CLIENT_SETTINGS` | host, port, auto_connect, account (same safe fields as GetAccountSettings) after a successful save |
+| `SKYNET_CLIENT_SETTINGS` | host, port, auto_connect, account (same safe fields as GetAccountSettings) after a successful local save |
+| `SKYNET_CLIENT_REMOTE_SETTINGS` | Same fields as GetRemoteSettings; a new snapshot after remote settings state changes |
 | `SKYNET_CLIENT_STATE` | state, connection_id, host, port, pending, auto_connect, account_state; reason and failed on disconnect |
 | `SKYNET_CLIENT_ACCOUNT` | state, connection_id, player and character when known, optional reason |
 | `SKYNET_CLIENT_MESSAGE` | connection_id, action, message (decoded server object) |
@@ -199,7 +259,8 @@ RegisterEvent(listener, "SKYNET_CLIENT_STATE")
 RegisterEvent(listener, "SKYNET_CLIENT_MESSAGE")
 ```
 
-UI plugins that load later should also read `Status()` and `GetAccount()` rather
+UI plugins that load later should also read `Status()`, `GetAccount()` and
+`GetRemoteSettings()` rather
 than relying only on a READY event. Keep the interface separate;
 the core does not require either UI toolkit.
 

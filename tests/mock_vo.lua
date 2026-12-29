@@ -633,8 +633,11 @@ assert(api.Connect())
 saved_socket = sockets[#sockets]
 saved_socket:ready()
 assert(decode_last(saved_socket, 0).password == persisted_secret)
+local automatic_settings_offset = #table.concat(saved_socket.sent)
 saved_socket:read(login_success)
 assert(api.GetAccount().state == "logged_in")
+assert(decode_last(saved_socket, automatic_settings_offset).action == "settings.get")
+assert(api.GetRemoteSettings().state == "loading")
 assert(api.Disconnect())
 -- Changing the endpoint disables use of the stored login. Returning to
 -- the matching endpoint makes it available again, without sending it to
@@ -757,3 +760,173 @@ fallback_socket:ready()
 assert(#fallback_socket.sent == 0 and not api.Login())
 env.ProcessEvent("UNLOAD_INTERFACE", {})
 print("Automatic login on interface reload and invalid endpoint protection: PASS")
+
+-- Server-backed preferences use the same socket and are separate from
+-- gkini. They are scoped to the current login, not the configured endpoint.
+saved.server_v1, saved.auto_connect_v1, saved.account_v1 = "127.0.0.1:6736", "0", nil
+game_connected, character, character_name = true, 123, "Current Pilot"
+reload()
+assert(api.GetRemoteSettings().state == "not_logged_in")
+assert(not api.RefreshRemoteSettings())
+command("settings")
+assert(messages[#messages] == orange .. white .. " Remote settings: log in to Skynet first" .. white)
+command("settings", "refresh")
+assert(messages[#messages] == orange .. red .. " Log in to Skynet first" .. white)
+command("settings", "set")
+assert(messages[#messages] == orange .. red .. " Usage: /skynet settings [status | refresh]" .. white)
+assert(api.Connect())
+local preference_socket = sockets[#sockets]
+preference_socket:ready()
+assert(not api.Request({action="settings.get"}, "settings.get_result"))
+assert(not api.Request({action="system.ping"}, "settings.get_result"))
+assert(not api.Request({action="system.ping"}, "settings.invalidated"))
+assert(not api.Request({action="settings.set"}, "settings.set_result"))
+assert(not api.Request({action="private.settings.set"}, "private.settings.set_result"))
+local invalid_account = wire('{"action":"settings.invalidated","scope":"account"}')
+local invalid_character = wire('{"action":"settings.invalidated","scope":"character"}')
+local preferences_request = wire('{"action":"settings.get"}')
+local function preferences_reply(public, alliance, standing, id)
+    return wire('{"action":"settings.get_result","ok":1,"character_id":' .. (id or 9)
+        .. ',"account":{"show_public_chat":' .. public .. ',"show_alliance_chat":' .. alliance
+        .. '},"character":{"show_target_standing":' .. standing .. '}}')
+end
+preference_socket:read(invalid_account)
+preference_socket:read(preferences_reply("1", "1", "1"))
+assert(#preference_socket.sent == 0 and api.GetRemoteSettings().state == "not_logged_in")
+assert(api.Login("LocalPilot", "test password"))
+local preference_offset = #table.concat(preference_socket.sent)
+local preference_writes = writes
+preference_socket:read(login_success)
+assert(table.concat(preference_socket.sent):sub(preference_offset + 1) == preferences_request)
+assert(api.GetRemoteSettings().state == "loading" and not api.GetRemoteSettings().account)
+assert(last("REMOTE_SETTINGS").state == "loading" and api.Status().pending == 1)
+command("settings", "status")
+assert(messages[#messages] == orange .. white .. " Remote settings: loading" .. white)
+preference_socket:read(preferences_reply("0", "true", "false"))
+local current = api.GetRemoteSettings()
+assert(current.state == "ready" and current.character_id == 9)
+assert(current.account.show_public_chat == false and current.account.show_alliance_chat == true
+    and current.character.show_target_standing == false)
+assert(last("REMOTE_SETTINGS").character.show_target_standing == false)
+current.account.show_public_chat = true
+last("REMOTE_SETTINGS").character.show_target_standing = true
+assert(api.GetRemoteSettings().account.show_public_chat == false
+    and api.GetRemoteSettings().character.show_target_standing == false)
+command("settings")
+assert(messages[#messages-4] == orange .. white .. " Account settings:" .. white)
+assert(messages[#messages-3] == orange .. white .. " Show public chat: off" .. white)
+assert(messages[#messages-2] == orange .. white .. " Show alliance chat: on" .. white)
+assert(messages[#messages-1] == orange .. white .. " Character settings:" .. white)
+assert(messages[#messages] == orange .. white .. " Show target standing: off" .. white)
+assert(writes == preference_writes and api.Status().pending == 0)
+-- An unsolicited snapshot or unsupported event scope cannot change state.
+preference_offset = #table.concat(preference_socket.sent)
+preference_socket:read(preferences_reply("1", "1", "1"))
+preference_socket:read(wire('{"action":"settings.invalidated","scope":"other"}'))
+assert(api.GetRemoteSettings().account.show_public_chat == false)
+assert(#table.concat(preference_socket.sent) == preference_offset)
+
+-- Coalesce invalidations received during the same in-flight read. Never
+-- publish an earlier response as current when a follow-up is required.
+preference_socket:read(invalid_account)
+assert(table.concat(preference_socket.sent):sub(preference_offset + 1) == preferences_request)
+assert(api.GetRemoteSettings().state == "loading" and not api.GetRemoteSettings().account)
+local loading_events = count("REMOTE_SETTINGS")
+preference_socket:read(invalid_account .. invalid_character)
+assert(count("REMOTE_SETTINGS") == loading_events)
+assert(table.concat(preference_socket.sent):sub(preference_offset + 1) == preferences_request)
+preference_socket:read(preferences_reply("0", "0", "0"))
+assert(count("REMOTE_SETTINGS") == loading_events and api.GetRemoteSettings().state == "loading")
+assert(table.concat(preference_socket.sent):sub(preference_offset + 1) == preferences_request .. preferences_request)
+preference_socket:read(preferences_reply("1", "0", "1"))
+current = api.GetRemoteSettings()
+assert(current.state == "ready" and current.account.show_public_chat
+    and current.account.show_alliance_chat == false and current.character.show_target_standing)
+assert(api.Status().pending == 0 and count("REMOTE_SETTINGS") == loading_events + 1)
+
+-- A background read waits behind any request already sent by an API caller.
+assert(api.Request({action="system.ping"}, "system.pong"))
+preference_offset = #table.concat(preference_socket.sent)
+command("settings", "refresh")
+assert(messages[#messages] == orange .. white .. " Settings refresh requested" .. white)
+assert(api.GetRemoteSettings().state == "loading" and #table.concat(preference_socket.sent) == preference_offset)
+preference_socket:read(pong)
+assert(table.concat(preference_socket.sent):sub(preference_offset + 1) == preferences_request)
+preference_socket:read(preferences_reply("1", "1", "1", 99))
+assert(api.GetRemoteSettings().state == "error" and not api.GetRemoteSettings().account)
+assert(api.Status().state == "connected")
+assert(messages[#messages] == orange .. red .. " Settings refresh failed: Invalid settings reply" .. white)
+assert(api.RefreshRemoteSettings())
+preference_socket:read(wire('{"action":"settings.get_result","ok":0,"error":"test"}'))
+assert(api.GetRemoteSettings().state == "error" and api.Status().state == "connected")
+assert(api.RefreshRemoteSettings())
+preference_socket:read(preferences_reply("2", "1", "1"))
+assert(api.GetRemoteSettings().state == "error")
+assert(api.RefreshRemoteSettings())
+preference_socket:read(preferences_reply("1", "1", "0"))
+assert(api.GetRemoteSettings().state == "ready")
+print("Remote settings automatic read, safe copies, command output, scopes, coalescing, validation and recovery: PASS")
+
+-- Logout while a read is pending: the server may never send the old reply.
+-- Retire that request on logout completion, so no stale timer can close
+-- the socket or modify preferences for a subsequent login.
+assert(api.RefreshRemoteSettings())
+local preference_timer = timers[#timers]
+assert(api.Logout())
+assert(api.GetRemoteSettings().state == "not_logged_in" and last("REMOTE_SETTINGS").state == "not_logged_in")
+preference_socket:read(logout_success)
+assert(api.Status().state == "connected" and api.Status().pending == 0 and preference_timer.killed)
+preference_timer:fire()
+assert(api.Status().state == "connected")
+assert(api.Login("LocalPilot", "test password"))
+local another_login = wire('{"action":"account.login_result","ok":1,"player":{"id":7,"username":"LocalPilot"},"character":{"id":15,"player_id":7,"name":"Current Pilot"}}')
+preference_socket:read(another_login)
+assert(api.GetRemoteSettings().state == "loading" and api.GetRemoteSettings().character_id == 15)
+preference_timer:fire()
+preference_socket:read(preferences_reply("1", "1", "0", 15))
+assert(api.GetRemoteSettings().state == "ready" and api.GetRemoteSettings().character_id == 15)
+-- Rejected logout queues a fresh read. A reply while logging out is not
+-- used to repopulate the cache.
+assert(api.RefreshRemoteSettings())
+assert(api.Logout())
+preference_socket:read(preferences_reply("0", "0", "0", 15))
+assert(api.GetRemoteSettings().state == "not_logged_in")
+preference_offset = #table.concat(preference_socket.sent)
+preference_socket:read(wire('{"action":"account.logout_result","ok":0}'))
+assert(api.GetRemoteSettings().state == "loading")
+assert(table.concat(preference_socket.sent):sub(preference_offset + 1) == preferences_request)
+preference_socket:read(preferences_reply("1", "0", "1", 15))
+assert(api.GetRemoteSettings().state == "ready")
+-- Read timeout uses the existing connection timeout policy.
+assert(api.RefreshRemoteSettings())
+timers[#timers]:fire()
+assert(api.Status().state == "disconnected" and api.GetRemoteSettings().state == "not_logged_in")
+assert(last("STATE").reason == "request timed out: settings.get")
+assert(last("REMOTE_SETTINGS").state == "not_logged_in")
+assert(writes == preference_writes)
+print("Remote settings logout cancellation, rejected logout, character isolation and timeout: PASS")
+
+-- Login listeners may start their own RPC, and settings synchronization
+-- must wait until it completes. Automatic login uses the same path.
+assert(api.Connect())
+preference_socket = sockets[#sockets]
+preference_socket:ready()
+env.RegisterEvent({SKYNET_CLIENT_ACCOUNT = function(_, _, data)
+    if data.state == "logged_in" then assert(api.Request({action="system.ping"}, "system.pong")) end
+end}, "SKYNET_CLIENT_ACCOUNT")
+assert(api.Login("LocalPilot", "test password"))
+preference_offset = #table.concat(preference_socket.sent)
+preference_socket:read(login_success)
+assert(table.concat(preference_socket.sent):sub(preference_offset + 1) == ping)
+preference_socket:read(pong)
+assert(table.concat(preference_socket.sent):sub(preference_offset + 1) == ping .. preferences_request)
+preference_socket:read(preferences_reply("1", "1", "1"))
+env.RegisterEvent({SKYNET_CLIENT_REMOTE_SETTINGS = function(_, _, data)
+    if data.state == "loading" then api.Disconnect() end
+end}, "SKYNET_CLIENT_REMOTE_SETTINGS")
+preference_offset = #table.concat(preference_socket.sent)
+preference_socket:read(invalid_account)
+assert(api.Status().state == "disconnected" and api.GetRemoteSettings().state == "not_logged_in")
+assert(#table.concat(preference_socket.sent) == preference_offset)
+env.ProcessEvent("UNLOAD_INTERFACE", {})
+print("Remote settings defer behind login listener RPC and reentrant disconnect: PASS")

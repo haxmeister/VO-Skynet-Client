@@ -106,6 +106,8 @@ local function emit(name, data)
         elseif data.state == "logged_in" and not data.reason then
             report("Logged in as " .. data.character.name)
         end
+    elseif name == "SKYNET_CLIENT_REMOTE_SETTINGS" and data.state == "error" then
+        report_error("Settings refresh failed: " .. tostring(data.reason))
     elseif name == "SKYNET_CLIENT_REQUEST_RESULT" and data.action == "system.ping" then
         if data.received then
             report("system.pong received: PASS")
@@ -304,6 +306,35 @@ local function account_command(args)
     if not id then report_error(err) end
 end
 
+local function remote_settings_command(args)
+    if not ready() then return end
+    local action = args[2] and string.lower(args[2]) or "status"
+    if args[3] or (action ~= "status" and action ~= "refresh") then
+        report_error("Usage: /skynet settings [status | refresh]")
+        return
+    end
+    if action == "refresh" then
+        local ok, err = session.RefreshRemoteSettings()
+        if not ok then report_error(err); return end
+        report("Settings refresh requested")
+        return
+    end
+    local remote = session.GetRemoteSettings()
+    if remote.state == "not_logged_in" then
+        report("Remote settings: log in to Skynet first")
+    elseif remote.state == "loading" then
+        report("Remote settings: loading")
+    elseif remote.state == "error" then
+        report_error("Remote settings unavailable: " .. tostring(remote.reason))
+    else
+        report("Account settings:")
+        report("Show public chat: " .. (remote.account.show_public_chat and "on" or "off"))
+        report("Show alliance chat: " .. (remote.account.show_alliance_chat and "on" or "off"))
+        report("Character settings:")
+        report("Show target standing: " .. (remote.character.show_target_standing and "on" or "off"))
+    end
+end
+
 local function show_server()
     local server = settings.GetServer()
     report("Server: " .. server.host .. ":" .. server.port)
@@ -362,6 +393,8 @@ local function help()
     report("/skynet account auto [on | off] - Automatic login preference")
     report("/skynet account login [<username> <password>] - Game login")
     report("/skynet account logout - End game login")
+    report("/skynet settings - Show synchronized plugin settings")
+    report("/skynet settings refresh - Refresh plugin settings from the server")
     report("/skynet test json - Test the JSON codec")
     report("/skynet test framing - Test message framing")
     report("/skynet help - Show this list")
@@ -387,6 +420,10 @@ RegisterUserCommand("skynet", function(_, args)
     end
     if name == "account" then
         account_command(args)
+        return
+    end
+    if name == "settings" then
+        remote_settings_command(args)
         return
     end
     if name == "test" then
@@ -440,6 +477,8 @@ if session then
         Status = session.Status, Request = session.Request,
         Login = login, Logout = session.Logout, GetAccount = session.GetAccount,
         GetAccountSettings = session.GetAccountSettings,
+        GetRemoteSettings = session.GetRemoteSettings,
+        RefreshRemoteSettings = session.RefreshRemoteSettings,
         SetCredentials = session.SetCredentials, ClearCredentials = session.ClearCredentials,
         SetAutoLogin = set_auto_login,
         GetServer = session.GetServer, SetServer = session.SetServer,

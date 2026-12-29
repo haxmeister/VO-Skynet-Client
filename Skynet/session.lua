@@ -6,6 +6,8 @@ return function(Transport, make_timer, emit, settings)
     local active, stopped = nil, false
     local connection_id, request_id = 0, 0
     local timeout = 10000
+    local request_message, maybe_refresh
+    local preferences_action, preferences_reply = "settings.get", "settings.get_result"
 
     local function notify(name, data)
         -- Other plugins must not be able to break the transport by throwing.
@@ -127,6 +129,93 @@ return function(Transport, make_timer, emit, settings)
         return change_server(settings.ResetServer)
     end
 
+    -- Remote preferences are separate from gkini and belong only to the
+    -- current game login. Expose boolean copies, never credentials.
+    local function remote_snapshot(attempt)
+        local remote = attempt and attempt.account_state == "logged_in" and attempt.remote
+        local data = {
+            connection_id = attempt and attempt.id or nil,
+            state = remote and remote.state or "not_logged_in",
+        }
+        if not remote then return data end
+        data.character_id = attempt.character.id
+        data.reason = remote.reason
+        if remote.state == "ready" then
+            data.account = {
+                show_public_chat = remote.account.show_public_chat,
+                show_alliance_chat = remote.account.show_alliance_chat,
+            }
+            data.character = {show_target_standing = remote.character.show_target_standing}
+        end
+        return data
+    end
+
+    function session.GetRemoteSettings()
+        return remote_snapshot(active)
+    end
+
+    local function remote_changed(attempt)
+        notify("REMOTE_SETTINGS", remote_snapshot(attempt))
+    end
+
+    local function clear_remote(attempt)
+        local had_remote = attempt.remote ~= nil
+        attempt.remote, attempt.remote_wanted = nil, false
+        if had_remote then remote_changed(attempt) end
+    end
+
+    local function queue_remote(attempt)
+        if active ~= attempt or attempt.account_state ~= "logged_in" then return end
+        -- A notification during a read means its reply may already be stale.
+        -- Keep one follow-up read, not one request per notification.
+        attempt.remote_wanted = true
+        if not attempt.remote or attempt.remote.state ~= "loading" then
+            attempt.remote = {state = "loading"}
+            remote_changed(attempt)
+        end
+    end
+
+    local function preference_boolean(value)
+        if value == 1 or value == true then return true end
+        if value == 0 or value == false then return false end
+    end
+
+    local function apply_remote_reply(attempt, request, message)
+        if attempt.account_state ~= "logged_in" or attempt.character ~= request.remote_character
+            or attempt.remote_wanted then return end
+        local account, character = message.account, message.character
+        local public, alliance, standing
+        if type(account) == "table" and type(character) == "table" then
+            public = preference_boolean(account.show_public_chat)
+            alliance = preference_boolean(account.show_alliance_chat)
+            standing = preference_boolean(character.show_target_standing)
+        end
+        if (message.ok == 1 or message.ok == true) and message.character_id == attempt.character.id
+            and public ~= nil and alliance ~= nil and standing ~= nil then
+            attempt.remote = {
+                state = "ready",
+                account = {show_public_chat = public, show_alliance_chat = alliance},
+                character = {show_target_standing = standing},
+            }
+        else
+            attempt.remote = {state = "error", reason =
+                (message.ok == 0 or message.ok == false) and "Server rejected settings request"
+                or "Invalid settings reply"}
+        end
+        remote_changed(attempt)
+    end
+
+    function session.RefreshRemoteSettings()
+        local attempt = active
+        if not attempt or attempt.account_state ~= "logged_in" then
+            return nil, "Log in to Skynet first"
+        end
+        queue_remote(attempt)
+        maybe_refresh(attempt)
+        -- The request may be queued behind another RPC.
+        return true
+    end
+
     local function result(attempt, request, received, message, reason)
         notify("REQUEST_RESULT", {
             connection_id = attempt.id,
@@ -146,6 +235,8 @@ return function(Transport, make_timer, emit, settings)
         local pending = attempt.pending
         attempt.pending = {}
         local had_account = attempt.account_state ~= "logged_out"
+        local had_remote = attempt.remote ~= nil
+        attempt.remote, attempt.remote_wanted = nil, false
         attempt.account_state, attempt.player, attempt.character = "logged_out", nil, nil
         for _, request in pairs(pending) do kill(request.timer) end
         attempt.transport:Disconnect()
@@ -153,6 +244,7 @@ return function(Transport, make_timer, emit, settings)
         data.reason, data.failed = reason, failed
         notify("STATE", data)
         if had_account then account_changed(attempt, "disconnected") end
+        if had_remote then remote_changed(attempt) end
         for _, request in pairs(pending) do
             result(attempt, request, false, nil, reason)
         end
@@ -236,13 +328,41 @@ return function(Transport, make_timer, emit, settings)
                     end
                     attempt.pending[action] = nil
                     kill(request.timer)
-                    if request.identity then account_changed(attempt, reason) end
+                    if request.identity then
+                        local canceled
+                        if attempt.account_state == "logged_in" then
+                            -- Initialize before the account event so other
+                            -- plugins already see that preferences are loading.
+                            attempt.remote = {state = "loading"}
+                            attempt.remote_wanted = true
+                        elseif request.identity == "logout" then
+                            -- The server discards outstanding identity-scoped
+                            -- reads on logout. TCP orders any earlier reply
+                            -- before the logout reply, so it is safe to retire
+                            -- this request before another login can start.
+                            canceled = attempt.pending[preferences_reply]
+                            attempt.pending[preferences_reply] = nil
+                            if canceled then kill(canceled.timer) end
+                            attempt.remote, attempt.remote_wanted = nil, false
+                        end
+                        account_changed(attempt, reason)
+                        if active == attempt and attempt.account_state == "logged_in" then
+                            remote_changed(attempt)
+                        end
+                        if canceled then result(attempt, canceled, false, nil, "logged out") end
+                    elseif request.remote_character then
+                        apply_remote_reply(attempt, request, message)
+                    end
                     result(attempt, request, true, message)
+                elseif action == "settings.invalidated"
+                    and (message.scope == "account" or message.scope == "character") then
+                    queue_remote(attempt)
                 end
                 -- All messages, including unsolicited updates, are events.
                 notify("MESSAGE", {
                     connection_id = attempt.id, action = action, message = message,
                 })
+                maybe_refresh(attempt)
             end,
             onClose = function(_, reason, failed)
                 finish(attempt, reason, failed)
@@ -282,7 +402,7 @@ return function(Transport, make_timer, emit, settings)
 
     -- The caller names the expected reply. Local IDs are not sent on the
     -- wire. At most one request may wait for a particular action.
-    local function request_message(message, reply_action, identity)
+    request_message = function(message, reply_action, identity, remote_character)
         local attempt = active
         if not attempt or attempt.state ~= "connected" then
             return nil, "not connected"
@@ -298,7 +418,7 @@ return function(Transport, make_timer, emit, settings)
         request_id = request_id + 1
         local request = {
             id = request_id, action = message.action, reply = reply_action, timer = timer,
-            identity = identity,
+            identity = identity, remote_character = remote_character,
         }
         attempt.pending[reply_action] = request
         if not arm(timer, function()
@@ -320,6 +440,12 @@ return function(Transport, make_timer, emit, settings)
             if active ~= attempt or attempt.pending[reply_action] ~= request then
                 return request.id
             end
+            if identity == "logout" then
+                clear_remote(attempt)
+                if active ~= attempt or attempt.pending[reply_action] ~= request then
+                    return request.id
+                end
+            end
         end
         local sent, err = attempt.transport:Send(message)
         if not sent then
@@ -332,11 +458,30 @@ return function(Transport, make_timer, emit, settings)
             if identity then
                 attempt.account_state = previous_state
                 account_changed(attempt, "request not sent")
+                if identity == "logout" then
+                    queue_remote(attempt)
+                    maybe_refresh(attempt)
+                end
                 return nil, "could not send account request"
             end
             return nil, err or "send rejected"
         end
         return request.id
+    end
+
+    maybe_refresh = function(attempt)
+        if active ~= attempt or attempt.state ~= "connected"
+            or attempt.account_state ~= "logged_in" or not attempt.remote_wanted then return end
+        -- The server serializes identity-scoped operations. Let any RPC
+        -- already sent by the caller finish before starting a background read.
+        for _ in pairs(attempt.pending) do return end
+        attempt.remote_wanted = false
+        local id, err = request_message({action = preferences_action}, preferences_reply,
+            nil, attempt.character)
+        if not id and active == attempt and attempt.account_state == "logged_in" then
+            attempt.remote = {state = "error", reason = err or "Could not request settings"}
+            remote_changed(attempt)
+        end
     end
 
     local identity_actions = {
@@ -352,6 +497,14 @@ return function(Transport, make_timer, emit, settings)
         if (type(message) == "table" and identity_actions[message.action])
             or (type(reply_action) == "string" and identity_replies[reply_action]) then
             return nil, "Use the game account API for identity operations"
+        end
+        if (type(message) == "table" and message.action == preferences_action)
+            or reply_action == preferences_reply or reply_action == "settings.invalidated" then
+            return nil, "Use the remote settings API"
+        end
+        if type(message) == "table" and (message.action == "settings.set"
+            or message.action == "private.settings.set") then
+            return nil, "Change remote settings on the website"
         end
         return request_message(message, reply_action)
     end
