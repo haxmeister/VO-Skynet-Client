@@ -185,8 +185,8 @@ of the plugin. The generic Request API does not send settings reads
 or writes; settings changes belong on the website.
 
 These initial display preferences are available through the API and
-slash command. Automatic chat and target-standing displays are not
-implemented yet.
+slash command. Automatic target notices honor `show_target_standing`.
+Automatic chat displays are not implemented yet.
 
 ### Alliance standings and warranties
 
@@ -251,7 +251,18 @@ The slash commands `/skynet standing target`, `/skynet standing set`,
 `/skynet standing remove`, and `/skynet warranty grant/revoke`
 confirm the player's target ID using VO's name lookup and radar list.
 The target command reads the cache; edits send a server request.
-Automatic display on target selection is not enabled yet.
+When the character setting `show_target_standing` is on, the core
+listens for VO's `TARGET_CHANGED` event. A short one-shot timer lets the
+target data settle, with at most one local retry. The core reads only
+complete standings for the current login and prints one compact line
+for a known standing or active warranty. Unknown players and NPCs
+are silent. Repeated events and unrelated record changes do not repeat
+the notice. No request or continuous timer is used. Warranty time is
+re-evaluated on target selection or cache changes. Pending notices
+are canceled when the cache or preferences become unavailable, on
+sector changes, logout, disconnect or interface unload. The manual
+command remains available regardless of the preference. Neither
+normal display prints a numeric VO ID.
 
 ### General requests
 

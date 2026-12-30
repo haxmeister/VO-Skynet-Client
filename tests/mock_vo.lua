@@ -1265,3 +1265,134 @@ assert(api.Status().state == "disconnected" and api.GetStandings().state == "not
 assert(#table.concat(standing_socket.sent) == start)
 env.ProcessEvent("UNLOAD_INTERFACE", {})
 print("Standing cache server paging restart, unavailable clock and reentrant disconnect: PASS")
+
+-- Target notices are compact, local, opt-in and limited to known players.
+reload()
+assert(api.Connect())
+standing_socket = sockets[#sockets]
+standing_socket:ready()
+assert(api.Login("LocalPilot", "test password"))
+standing_socket:read(login_success)
+standing_socket:read(preferences_reply("1", "1", "0"))
+game_time = 1000
+standing_socket:read(standing_page(1, {
+    row(123, "Current Pilot", "kos"),
+    row(10101, "Other Pilot", "kos"),
+    row(10102, "Other Ally", "ally"),
+}))
+assert(api.GetStandings().state == "ready")
+local function select_target(name, id)
+    target_name, target_id = name, id
+    radar_players, radar_names = {}, {}
+    if id then radar_players[1], radar_names[id] = id, name end
+    env.ProcessEvent("TARGET_CHANGED", {})
+end
+local function fire_notice()
+    local timer = timers[#timers]
+    assert(timer.ms == 125 or timer.ms == 175)
+    timer:fire()
+    return timer
+end
+local function notice_line(message)
+    return orange .. white .. " " .. message .. white
+end
+local count, timer_count = #messages, #timers
+start = #table.concat(standing_socket.sent)
+select_target("Other Pilot", 10101)
+assert(#messages == count and #timers == timer_count)
+command("standing", "target")
+assert(messages[#messages-1] == notice_line("Target: Other Pilot"))
+assert(messages[#messages] == notice_line("Standing: KOS"))
+assert(#table.concat(standing_socket.sent) == start)
+
+-- Turn the preference on while a player is selected.
+standing_socket:read(invalid_character)
+assert(api.GetRemoteSettings().state == "loading")
+select_target("Other Pilot", 10101)
+standing_socket:read(preferences_reply("1", "1", "1"))
+count, start = #messages, #table.concat(standing_socket.sent)
+fire_notice()
+assert(#messages == count + 1 and messages[#messages] == notice_line("Other Pilot: KOS"))
+select_target("Other Pilot", 10101)
+fire_notice()
+assert(#messages == count + 1)
+assert(#table.concat(standing_socket.sent) == start)
+print("Target notices honor character preferences; regular output omits VO IDs: PASS")
+
+-- Coalesce quick target changes and ignore stale timers.
+select_target("Other Pilot", 10101)
+local stale = timers[#timers]
+select_target("Other Ally", 10102)
+assert(stale.killed)
+stale:fire()
+assert(#messages == count + 1)
+fire_notice()
+assert(#messages == count + 2 and messages[#messages] == notice_line("Other Ally: ALLY"))
+count = #messages
+standing_socket:read(standing_change(2, 10101, row(10101, "Other Pilot", "ally")))
+fire_notice()
+assert(#messages == count)
+standing_socket:read(standing_change(3, 10102, row(10102, "Other Ally", "kos", 1000060)))
+fire_notice()
+assert(#messages == count + 1 and messages[#messages] == notice_line("Other Ally: PROTECTED (~60s remaining)"))
+game_time = 21000
+select_target("Other Ally", 10102)
+fire_notice()
+assert(#messages == count + 1)
+game_time = 61000
+select_target("Other Ally", 10102)
+fire_notice()
+assert(#messages == count + 2 and messages[#messages] == notice_line("Other Ally: KOS"))
+assert(#table.concat(standing_socket.sent) == start)
+
+-- Unknown players, self, NPCs, ambiguous names and deselection are silent.
+count = #messages
+select_target("Unknown Pilot", 10103)
+fire_notice()
+select_target("Current Pilot", 123)
+fire_notice()
+fire_notice()
+select_target("*NPC", 10104)
+fire_notice()
+fire_notice()
+select_target("Other Ally", 10102)
+radar_players[2], radar_names[10101] = 10101, "Other Ally"
+fire_notice()
+fire_notice()
+select_target(nil, nil)
+fire_notice()
+fire_notice()
+assert(#messages == count and #table.concat(standing_socket.sent) == start)
+select_target("Other Ally", 10102)
+fire_notice()
+assert(#messages == count + 1 and messages[#messages] == notice_line("Other Ally: KOS"))
+print("Target notices coalesce changes, suppress duplicates and show only confirmed known targets: PASS")
+
+-- Invalidations and lifecycle changes cancel queued notices.
+select_target("Other Pilot", 10101)
+stale = timers[#timers]
+count = #messages
+standing_socket:read(invalid_standings)
+assert(stale.killed and api.GetStandings().state == "loading")
+stale:fire()
+assert(#messages == count)
+standing_socket:read(standing_page(4, {row(10101, "Other Pilot", "kos")}, nil, 6))
+fire_notice()
+assert(#messages == count + 1 and messages[#messages] == notice_line("Other Pilot: KOS"))
+select_target("Other Pilot", 10101)
+stale = timers[#timers]
+env.ProcessEvent("SECTOR_CHANGED", {})
+assert(stale.killed)
+count = #messages
+stale:fire()
+assert(#messages == count)
+select_target("Other Pilot", 10101)
+stale = timers[#timers]
+assert(api.Logout())
+assert(stale.killed)
+count = #messages
+stale:fire()
+assert(#messages == count)
+standing_socket:read(logout_success)
+env.ProcessEvent("UNLOAD_INTERFACE", {})
+print("Target notices cancel on permission refresh, sector change and logout: PASS")

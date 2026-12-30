@@ -184,7 +184,8 @@ the current login. It is cleared on logout or disconnect.
 The initial preferences are public and alliance chat display (account
 wide), and target-standing display (per character). The core makes
 these values available for interface plugins. Automatic target-standing
-and chat displays are not implemented yet. An explicit command still
+notices use the character preference; automatic chat displays are not
+implemented yet. An explicit command still
 works if its automatic display preference is off. No UI toolkit is
 required. Settings are changed on the website.
 
@@ -217,10 +218,19 @@ grant is lost, check the warranty before retrying.
 
 The client reads server timestamps and estimates remaining time using
 VO's game clock, when available. It does not claim that a warranty is
-active or expired when that clock cannot be read. No timer is needed
-per target. The cache is cleared on logout, disconnection or loss of
-access. The target display is currently a manual chat command; automatic
-display when selecting a player is a separate step.
+active or expired when that clock cannot be read. The cache is cleared
+on logout, disconnection or loss of access.
+
+When **Show target standing** is enabled for your character on the
+website, selecting a known player shows one short line in the game
+chat, such as `[Skynet] Other Pilot: KOS`. Active warranties show
+protection and approximate time remaining. Unknown players and NPCs
+are silent. Notices use the local cache and do not send requests or
+repeat for unchanged standings. Time remaining is checked on selection
+or cache updates, not displayed as a continuous countdown. The manual
+`/skynet standing target` command still works with notices disabled.
+Neither display includes the numeric VO ID; the diagnostic commands
+can still show IDs when needed.
 
 ### Server settings
 

@@ -78,7 +78,7 @@ if account_warning then report_error(account_warning) end
 
 -- A persistent development session. Saved login is opt-in; no retry loop.
 -- All modules are loaded during initialization.
-local session, maybe_auto_login
+local session, maybe_auto_login, target_notice
 local login_attempted
 local in_game, auto_attempted, unloading, initialized = false, false, false, false
 local function emit(name, data)
@@ -137,10 +137,17 @@ local function emit(name, data)
             report_error("Ping failed: " .. tostring(data.reason))
         end
     end
+    if target_notice and ((name == "SKYNET_CLIENT_STATE" and data.state == "disconnected")
+        or (name == "SKYNET_CLIENT_ACCOUNT" and (data.state == "logging_out" or data.state == "logged_out"))) then
+        target_notice.Reset()
+    end
     local connected = name == "SKYNET_CLIENT_STATE" and data.state == "connected"
     local ok = pcall(function() ProcessEvent(name, data) end)
     if not ok then report_error("Could not dispatch " .. name) end
     if connected and maybe_auto_login then maybe_auto_login() end
+    if target_notice and (name == "SKYNET_CLIENT_REMOTE_SETTINGS" or name == "SKYNET_CLIENT_STANDINGS") then
+        target_notice.StateChanged()
+    end
 end
 
 if transport_ok then
@@ -235,19 +242,20 @@ end
 
 -- Local experiment: compare two VO lookups before relying on a target ID
 -- for standings. This does not use the Skynet connection or store data.
-local function inspect_target(verbose)
+local function inspect_target(verbose, quiet)
+    local target_error = quiet and function() end or report_error
     if not already_in_game() then
-        report_error("Enter the game before testing a target")
+        target_error("Enter the game before testing a target")
         return
     end
     local ok, name = pcall(function() return GetTargetInfo() end)
-    if not ok then report_error("GetTargetInfo unavailable"); return end
+    if not ok then target_error("GetTargetInfo unavailable"); return end
     if type(name) ~= "string" or name == "" then
-        report_error("Select another player as your target")
+        target_error("Select another player as your target")
         return
     end
     if string.sub(name, 1, 1) == "*" then
-        report_error("NPC targets are not player characters")
+        target_error("NPC targets are not player characters")
         return
     end
     local function valid_id(id)
@@ -270,7 +278,7 @@ local function inspect_target(verbose)
     end)
     local still_ok, still_name = pcall(function() return GetTargetInfo() end)
     if not still_ok or still_name ~= name then
-        report_error("Target changed or became unavailable; try again")
+        target_error("Target changed or became unavailable; try again")
         return
     end
     if verbose then
@@ -280,19 +288,19 @@ local function inspect_target(verbose)
             if name_ok and lookup_name == name then
                 report("GetPlayerName: " .. lookup_name)
             else
-                report_error("GetPlayerName: target name not confirmed")
+                target_error("GetPlayerName: target name not confirmed")
             end
         else
-            report_error("GetCharacterIDByName: no valid ID")
+            target_error("GetCharacterIDByName: no valid ID")
         end
         if not radar_ok then
-            report_error("ForEachPlayer: unavailable")
+            target_error("ForEachPlayer: unavailable")
         elseif ambiguous then
-            report_error("ForEachPlayer: ambiguous target name")
+            target_error("ForEachPlayer: ambiguous target name")
         elseif radar_id then
             report("ForEachPlayer: " .. string.format("%.0f", radar_id))
         else
-            report_error("ForEachPlayer: target not found")
+            target_error("ForEachPlayer: target not found")
         end
     end -- verbose diagnostic
     if lookup_ok and name_ok and lookup_name == name and radar_ok
@@ -300,7 +308,7 @@ local function inspect_target(verbose)
         if verbose then report("Target ID agreement: PASS") end
         return name, lookup_id
     end
-    report_error(verbose and "Target ID agreement: NOT CONFIRMED" or "Target ID could not be confirmed; try again")
+    target_error(verbose and "Target ID agreement: NOT CONFIRMED" or "Target ID could not be confirmed; try again")
 end
 
 local function run_target_probe()
@@ -451,7 +459,7 @@ local function read_target_standing()
     if not name then return end
     local entry, err = session.GetStanding(id)
     if err then report_error(err); return end
-    report("Target: " .. name .. " (VO ID " .. string.format("%.0f", id) .. ")")
+    report("Target: " .. name)
     if not entry then report("Standing: unknown"); return end
     if entry.effective_standing then
         report("Standing: " .. string.upper(entry.effective_standing))
@@ -660,13 +668,26 @@ RegisterUserCommand("skynet", function(_, args)
 end)
 
 if session then
+    -- Load plugin-relative code at initialization, not in later game events.
+    local ok_notice, result = pcall(function()
+        return dofile("Skynet/target_notice.lua")(session, function()
+            local name, id = inspect_target(false, true)
+            if not id then return nil end
+            local ok, self_id = pcall(function() return GetCharacterID() end)
+            if ok and id ~= self_id then return name, id end
+        end, report, function() return Timer() end)
+    end)
+    if ok_notice then target_notice = result
+    else report_error("Target notifications unavailable: " .. tostring(result)) end
     local lifecycle = {}
     function lifecycle:UNLOAD_INTERFACE()
         unloading, in_game = true, false
+        if target_notice then target_notice.Reset() end
         session.Stop()
     end
     function lifecycle:PLAYER_LOGGED_OUT()
         in_game, auto_attempted = false, false
+        if target_notice then target_notice.Reset() end
         session.Disconnect()
     end
     lifecycle.SERVER_DISCONNECTED = lifecycle.PLAYER_LOGGED_OUT
@@ -679,6 +700,14 @@ if session then
     function lifecycle:PLAYER_ENTERED_SECTOR()
         maybe_auto_login()
     end
+    function lifecycle:TARGET_CHANGED()
+        if target_notice and not unloading then target_notice.TargetChanged() end
+    end
+    function lifecycle:SECTOR_CHANGED()
+        if target_notice then target_notice.Reset() end
+    end
+    RegisterEvent(lifecycle, "TARGET_CHANGED")
+    RegisterEvent(lifecycle, "SECTOR_CHANGED")
     RegisterEvent(lifecycle, "UNLOAD_INTERFACE")
     RegisterEvent(lifecycle, "PLAYER_LOGGED_OUT")
     RegisterEvent(lifecycle, "SERVER_DISCONNECTED")

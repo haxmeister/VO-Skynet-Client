@@ -35,6 +35,8 @@ compatible. See the [server API reference](https://github.com/haxmeister/VO-Skyn
   timeouts and the events used by the core API.
 - `Skynet/standings.lua` validates paged alliance snapshots, owns the
   in-memory ID-keyed standings cache and applies revisioned changes.
+- `Skynet/target_notice.lua` uses the local standings cache and character
+  settings to show compact target notices, without any network requests.
 - `Skynet/output.lua` formats normal and error messages for VO's chat.
 
 The transport uses a one MiB TCP output queue limit. It does not retry
