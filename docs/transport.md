@@ -33,6 +33,8 @@ compatible. See the [server API reference](https://github.com/haxmeister/VO-Skyn
 - `Skynet/settings.lua` reads and saves the configured server using VO's gkini API.
 - `Skynet/session.lua` owns a persistent connection, request tracking,
   timeouts and the events used by the core API.
+- `Skynet/standings.lua` validates paged alliance snapshots, owns the
+  in-memory ID-keyed standings cache and applies revisioned changes.
 - `Skynet/output.lua` formats normal and error messages for VO's chat.
 
 The transport uses a one MiB TCP output queue limit. It does not retry
@@ -46,7 +48,7 @@ Callbacks are `onConnect(client)`, `onMessage(client, message)`, and
 `onClose(client, reason, failed)`. State is disconnected, connecting, or
 connected. There is one close callback per attempt. The session uses
 this internal object; other plugins should use the [public client API](client-api.md).
-Authentication is a later step.
+The session also owns game login and the background preference and standing reads.
 
 ## Test in the game
 

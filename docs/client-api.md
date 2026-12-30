@@ -24,6 +24,9 @@ its functions; they do not take a self argument.
 | `SkynetClient.GetAccountSettings()` | A new table with saved, matches_server, username (if matched), and auto_login |
 | `SkynetClient.GetRemoteSettings()` | A new snapshot of the current server settings state and preferences |
 | `SkynetClient.RefreshRemoteSettings()` | true if a refresh was requested (may be queued), or nil and an error if not logged in |
+| `SkynetClient.GetStandings()` | Returns the current alliance cache status |
+| `SkynetClient.GetStanding(vo_character_id)` | Reads one target from the complete local cache |
+| `SkynetClient.RefreshStandings()` | Queues a fresh alliance standings list |
 | `SkynetClient.SetCredentials(username, password)` | true if saved, or nil and an error |
 | `SkynetClient.ClearCredentials()` | true if cleared, or nil and an error |
 | `SkynetClient.SetAutoLogin(enabled)` | true if saved, or nil and an error |
@@ -182,8 +185,73 @@ of the plugin. The generic Request API does not send settings reads
 or writes; settings changes belong on the website.
 
 These initial display preferences are available through the API and
-slash command, but the chat and target-standing interfaces that use
-them have not been implemented yet.
+slash command. Automatic chat and target-standing displays are not
+implemented yet.
+
+### Alliance standings and warranties
+
+The core loads the complete alliance cache after game login, using the
+schema 21 server API. It waits for the initial remote settings read
+and any already-pending requests. Each page uses a numeric VO ID
+cursor and the same alliance revision. Only a complete list is made
+available to callers. A target does not need a Skynet account.
+
+- `GetStandings()` returns a fresh status table. States are
+  `not_logged_in`, `loading`, `ready`, `unavailable` (no alliance or
+  no reading permission), and `error`. While logged in, it contains
+  `connection_id` and `character_id`. When ready it also has
+  `alliance_id`, `revision`, `count`, `server_time`, and, when the
+  VO clock is available, `estimated_server_time` (Unix seconds).
+  `reason` explains errors or unavailable access.
+- `GetStanding(vo_character_id)` returns a copy of the cached target
+  record. The ID must be a positive numeric VO ID (at most 15 digits).
+  It returns `nil, reason` if the cache is not ready or the ID is
+  invalid. If ready but the target has no record, it returns `nil`
+  without a reason. No network request is sent.
+- `RefreshStandings()` requests a fresh list. It returns true if
+  queued or `nil, reason` if not logged in.
+
+A record includes `vo_character_id`, display `name`, base `standing`
+(`ally`, `neutral`, `kos` or nil), `note`, and optional
+`warranty_expires_at` (Unix seconds). The client also supplies
+`effective_standing`: `protected` for an active warranty, the base
+standing after expiry, or `unknown` if no base standing is set.
+When a warranty is present and the client cannot estimate the current
+server time, `effective_standing` is nil. In that case the raw expiry
+and base standing still exist, but should not be shown as current
+protection status. `warranty_remaining_seconds` is present for a
+warranty only when an estimate is possible, and is 0 if expired.
+
+The time estimate anchors the server's timestamp to
+`gkmisc.GetGameTime()` (milliseconds) at the last accepted page or
+change event. It is approximate because of network delay and the
+server's one-second timestamp. A missing or backwards clock invalidates
+the estimate until a fresh timestamp arrives. The core does not send
+expiry events or use a timer for every target; query the current record
+when it is needed.
+
+Listen for `SKYNET_CLIENT_STANDINGS` for cache status and revision
+changes. A ready cache applies the next revision of `standing.changed`
+by VO ID, including deletions. A gap, membership or permission
+invalidation clears the full cache and reloads it. If a change arrives
+while paging, the core abandons the partial list and starts again.
+Older in-flight pages cannot install data in a new cache. The cache
+is cleared on logout or disconnect and reloaded after a rejected
+logout. It never saves alliance data to the VO configuration.
+
+The generic `Request` API cannot send `standing.list` or use any
+standing update event as an expected reply action. It can send the
+server's `standing.set`, `standing.remove`, `warranty.grant`, and
+`warranty.revoke` actions with the correct permanent VO ID when
+logged in. Wait for background requests to finish before editing.
+Server permissions still decide whether a write is allowed. Never
+retry a warranty grant blindly after losing its result.
+
+The slash commands `/skynet standing target`, `/skynet standing set`,
+`/skynet standing remove`, and `/skynet warranty grant/revoke`
+confirm the player's target ID using VO's name lookup and radar list.
+The target command reads the cache; edits send a server request.
+Automatic display on target selection is not enabled yet.
 
 ### General requests
 
@@ -223,6 +291,7 @@ be treated as read-only, including nested message tables.
 | `SKYNET_CLIENT_READY` | version |
 | `SKYNET_CLIENT_SETTINGS` | host, port, auto_connect, account (same safe fields as GetAccountSettings) after a successful local save |
 | `SKYNET_CLIENT_REMOTE_SETTINGS` | Same fields as GetRemoteSettings; a new snapshot after remote settings state changes |
+| `SKYNET_CLIENT_STANDINGS` | Same fields as GetStandings; cache state or revision changed |
 | `SKYNET_CLIENT_STATE` | state, connection_id, host, port, pending, auto_connect, account_state; reason and failed on disconnect |
 | `SKYNET_CLIENT_ACCOUNT` | state, connection_id, player and character when known, optional reason |
 | `SKYNET_CLIENT_MESSAGE` | connection_id, action, message (decoded server object) |
@@ -263,7 +332,7 @@ RegisterEvent(listener, "SKYNET_CLIENT_MESSAGE")
 ```
 
 UI plugins that load later should also read `Status()`, `GetAccount()` and
-`GetRemoteSettings()` rather
+`GetRemoteSettings()`, and `GetStandings()` rather
 than relying only on a READY event. Keep the interface separate;
 the core does not require either UI toolkit.
 

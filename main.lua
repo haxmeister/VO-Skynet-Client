@@ -114,6 +114,22 @@ local function emit(name, data)
         end
     elseif name == "SKYNET_CLIENT_REMOTE_SETTINGS" and data.state == "error" then
         report_error("Settings refresh failed: " .. tostring(data.reason))
+    elseif name == "SKYNET_CLIENT_REQUEST_RESULT" and
+        (data.action == "standing.set" or data.action == "standing.remove"
+            or data.action == "warranty.grant" or data.action == "warranty.revoke") then
+        local reply = data.message
+        if data.received and reply and (reply.ok == 1 or reply.ok == true) then
+            if data.action == "standing.set" then report("Standing saved")
+            elseif data.action == "standing.remove" then report("Standing removed")
+            elseif data.action == "warranty.grant" then report("Warranty granted or extended")
+            else report("Warranty revoked") end
+        elseif data.received then
+            report_error("Standing or warranty request rejected: " .. tostring(reply and reply.error or "invalid reply"))
+        elseif data.action == "warranty.grant" then
+            report_error("Warranty result not received; check protection before retrying")
+        else
+            report_error("Standing or warranty result not received: " .. tostring(data.reason))
+        end
     elseif name == "SKYNET_CLIENT_REQUEST_RESULT" and data.action == "system.ping" then
         if data.received then
             report("system.pong received: PASS")
@@ -129,7 +145,9 @@ end
 
 if transport_ok then
     local ok, result = pcall(function()
-        return dofile("Skynet/session.lua")(transport, function() return Timer() end, emit, settings)
+        local new_standings = dofile("Skynet/standings.lua")
+        return dofile("Skynet/session.lua")(transport, function() return Timer() end, emit, settings,
+            new_standings, json.null, function() return gkmisc.GetGameTime() end)
     end)
     if ok then session = result else report_error("Session load failed: " .. tostring(result)) end
 else
@@ -217,7 +235,7 @@ end
 
 -- Local experiment: compare two VO lookups before relying on a target ID
 -- for standings. This does not use the Skynet connection or store data.
-local function run_target_probe()
+local function inspect_target(verbose)
     if not already_in_game() then
         report_error("Enter the game before testing a target")
         return
@@ -255,32 +273,38 @@ local function run_target_probe()
         report_error("Target changed or became unavailable; try again")
         return
     end
-    report("Target: " .. name)
-    if lookup_ok and valid_id(lookup_id) then
-        report("GetCharacterIDByName: " .. string.format("%.0f", lookup_id))
-        if name_ok and lookup_name == name then
-            report("GetPlayerName: " .. lookup_name)
+    if verbose then
+        report("Target: " .. name)
+        if lookup_ok and valid_id(lookup_id) then
+            report("GetCharacterIDByName: " .. string.format("%.0f", lookup_id))
+            if name_ok and lookup_name == name then
+                report("GetPlayerName: " .. lookup_name)
+            else
+                report_error("GetPlayerName: target name not confirmed")
+            end
         else
-            report_error("GetPlayerName: target name not confirmed")
+            report_error("GetCharacterIDByName: no valid ID")
         end
-    else
-        report_error("GetCharacterIDByName: no valid ID")
-    end
-    if not radar_ok then
-        report_error("ForEachPlayer: unavailable")
-    elseif ambiguous then
-        report_error("ForEachPlayer: ambiguous target name")
-    elseif radar_id then
-        report("ForEachPlayer: " .. string.format("%.0f", radar_id))
-    else
-        report_error("ForEachPlayer: target not found")
-    end
+        if not radar_ok then
+            report_error("ForEachPlayer: unavailable")
+        elseif ambiguous then
+            report_error("ForEachPlayer: ambiguous target name")
+        elseif radar_id then
+            report("ForEachPlayer: " .. string.format("%.0f", radar_id))
+        else
+            report_error("ForEachPlayer: target not found")
+        end
+    end -- verbose diagnostic
     if lookup_ok and name_ok and lookup_name == name and radar_ok
         and not ambiguous and radar_id == lookup_id then
-        report("Target ID agreement: PASS")
-    else
-        report_error("Target ID agreement: NOT CONFIRMED")
+        if verbose then report("Target ID agreement: PASS") end
+        return name, lookup_id
     end
+    report_error(verbose and "Target ID agreement: NOT CONFIRMED" or "Target ID could not be confirmed; try again")
+end
+
+local function run_target_probe()
+    inspect_target(true)
 end
 
 local function login(username, password)
@@ -420,6 +444,94 @@ local function remote_settings_command(args)
     end
 end
 
+-- Inspect and edit only the confirmed target's permanent VO ID. Reads
+-- never send a request; mutations are confirmed by their server result.
+local function read_target_standing()
+    local name, id = inspect_target(false)
+    if not name then return end
+    local entry, err = session.GetStanding(id)
+    if err then report_error(err); return end
+    report("Target: " .. name .. " (VO ID " .. string.format("%.0f", id) .. ")")
+    if not entry then report("Standing: unknown"); return end
+    if entry.effective_standing then
+        report("Standing: " .. string.upper(entry.effective_standing))
+    else
+        report("Base standing: " .. string.upper(entry.standing or "unknown") .. " (effective status unavailable)")
+    end
+    if entry.note ~= "" then report("Note: " .. entry.note) end
+    if entry.warranty_expires_at then
+        if entry.warranty_remaining_seconds == nil then
+            report("Warranty expiry: " .. string.format("%.0f", entry.warranty_expires_at)
+                .. " (live time unavailable)")
+        elseif entry.warranty_remaining_seconds > 0 then
+            report("Warranty: approximately " .. string.format("%.0f", entry.warranty_remaining_seconds)
+                .. " seconds remaining")
+        else
+            report("Warranty: expired")
+        end
+    end
+end
+
+local function target_write(action, fields)
+    local status = session.Status()
+    if status.account_state ~= "logged_in" then report_error("Log in to Skynet first"); return end
+    if status.pending > 0 then report_error("Wait for the pending Skynet request before editing"); return end
+    local name, id = inspect_target(false)
+    if not name then return end
+    fields.action, fields.vo_character_id = action, id
+    if action == "standing.set" or action == "warranty.grant" then fields.name = name end
+    local request, err = session.Request(fields, action .. "_result")
+    if not request then report_error(err) end
+end
+
+local function standing_command(args)
+    if not ready() then return end
+    local action = args[2] and string.lower(args[2]) or "status"
+    if action == "status" and not args[3] then
+        local data = session.GetStandings()
+        if data.state == "ready" then
+            report("Standings cache: ready (" .. data.count .. " records, revision " .. data.revision .. ")")
+        elseif data.reason then
+            report("Standings cache: " .. data.state .. " (" .. data.reason .. ")")
+        else
+            report("Standings cache: " .. data.state)
+        end
+    elseif action == "refresh" and not args[3] then
+        local ok, err = session.RefreshStandings()
+        if not ok then report_error(err); return end
+        report("Standings refresh requested")
+    elseif action == "target" and not args[3] then
+        read_target_standing()
+    elseif action == "set" and args[3] then
+        local standing = string.lower(args[3])
+        if standing ~= "ally" and standing ~= "neutral" and standing ~= "kos" then
+            report_error("Standing must be ally, neutral or kos"); return
+        end
+        local note = table.concat(args, " ", 4)
+        target_write("standing.set", {standing = standing, note = note})
+    elseif action == "remove" and not args[3] then
+        target_write("standing.remove", {})
+    else
+        report_error("Usage: /skynet standing [status | refresh | target | set <ally | neutral | kos> [note] | remove]")
+    end
+end
+
+local function warranty_command(args)
+    if not ready() then return end
+    local action = args[2] and string.lower(args[2])
+    if action == "grant" and args[3] and not args[4] then
+        local seconds = tonumber(args[3])
+        if not string.match(args[3], "^[1-9]%d*$") or not seconds or seconds > 315360000 then
+            report_error("Enter a warranty duration in seconds (1 to 315360000)"); return
+        end
+        target_write("warranty.grant", {duration_seconds = seconds})
+    elseif action == "revoke" and not args[3] then
+        target_write("warranty.revoke", {})
+    else
+        report_error("Usage: /skynet warranty [grant <seconds> | revoke]")
+    end
+end
+
 local function show_server()
     local server = settings.GetServer()
     report("Server: " .. server.host .. ":" .. server.port)
@@ -481,6 +593,13 @@ local function help()
     report("/skynet account logout - End game login")
     report("/skynet settings - Show synchronized plugin settings")
     report("/skynet settings refresh - Refresh plugin settings from the server")
+    report("/skynet standing - Show alliance standings cache status")
+    report("/skynet standing refresh - Reload the alliance standings cache")
+    report("/skynet standing target - Show the current target's cached standing")
+    report("/skynet standing set <ally | neutral | kos> [note] - Set target standing")
+    report("/skynet standing remove - Remove target standing")
+    report("/skynet warranty grant <seconds> - Grant or extend target protection")
+    report("/skynet warranty revoke - Remove target protection")
     report("/skynet test json - Test the JSON codec")
     report("/skynet test framing - Test message framing")
     report("/skynet test target - Compare the current target's VO character IDs")
@@ -511,6 +630,14 @@ RegisterUserCommand("skynet", function(_, args)
     end
     if name == "settings" then
         remote_settings_command(args)
+        return
+    end
+    if name == "standing" then
+        standing_command(args)
+        return
+    end
+    if name == "warranty" then
+        warranty_command(args)
         return
     end
     if name == "test" then
@@ -566,6 +693,8 @@ if session then
         GetAccountSettings = session.GetAccountSettings,
         GetRemoteSettings = session.GetRemoteSettings,
         RefreshRemoteSettings = session.RefreshRemoteSettings,
+        GetStandings = session.GetStandings, GetStanding = session.GetStanding,
+        RefreshStandings = session.RefreshStandings,
         SetCredentials = session.SetCredentials, ClearCredentials = session.ClearCredentials,
         SetAutoLogin = set_auto_login,
         GetServer = session.GetServer, SetServer = session.SetServer,

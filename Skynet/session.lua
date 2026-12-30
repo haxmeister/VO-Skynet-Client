@@ -1,13 +1,14 @@
 -- One persistent transport. All timeouts belong to a particular
 -- connection or request; callbacks from old timers cannot affect new ones.
 -- The wire protocol has no request IDs yet.
-return function(Transport, make_timer, emit, settings)
+return function(Transport, make_timer, emit, settings, new_standings, json_null, read_clock)
     local session = {}
     local active, stopped = nil, false
     local connection_id, request_id = 0, 0
     local timeout = 10000
     local request_message, maybe_refresh
     local preferences_action, preferences_reply = "settings.get", "settings.get_result"
+    local standings_action, standings_reply = "standing.list", "standing.list_result"
 
     local function notify(name, data)
         -- Other plugins must not be able to break the transport by throwing.
@@ -216,6 +217,47 @@ return function(Transport, make_timer, emit, settings)
         return true
     end
 
+    -- Standing data lives only for the current game login. The module
+    -- supplies generation tokens so invalidated pages cannot be installed.
+    local function standings_snapshot(attempt)
+        local cache = attempt and attempt.account_state == "logged_in" and attempt.standings
+        local data = cache and cache.Snapshot() or {state = "not_logged_in"}
+        data.connection_id = attempt and attempt.id or nil
+        if cache then data.character_id = attempt.character.id end
+        return data
+    end
+
+    function session.GetStandings()
+        return standings_snapshot(active)
+    end
+
+    function session.GetStanding(vo_character_id)
+        local cache = active and active.account_state == "logged_in" and active.standings
+        if not cache then return nil, "Log in to Skynet first" end
+        return cache.Get(vo_character_id)
+    end
+
+    local function standings_changed(attempt)
+        notify("STANDINGS", standings_snapshot(attempt))
+    end
+
+    local function clear_standings(attempt)
+        local had = attempt.standings ~= nil
+        attempt.standings = nil
+        if had then standings_changed(attempt) end
+    end
+
+    function session.RefreshStandings()
+        local attempt = active
+        if not attempt or attempt.account_state ~= "logged_in" or not attempt.standings then
+            return nil, "Log in to Skynet first"
+        end
+        attempt.standings.Refresh()
+        standings_changed(attempt)
+        maybe_refresh(attempt)
+        return true
+    end
+
     local function result(attempt, request, received, message, reason)
         notify("REQUEST_RESULT", {
             connection_id = attempt.id,
@@ -236,6 +278,8 @@ return function(Transport, make_timer, emit, settings)
         attempt.pending = {}
         local had_account = attempt.account_state ~= "logged_out"
         local had_remote = attempt.remote ~= nil
+        local had_standings = attempt.standings ~= nil
+        attempt.standings = nil
         attempt.remote, attempt.remote_wanted = nil, false
         attempt.account_state, attempt.player, attempt.character = "logged_out", nil, nil
         for _, request in pairs(pending) do kill(request.timer) end
@@ -245,6 +289,7 @@ return function(Transport, make_timer, emit, settings)
         notify("STATE", data)
         if had_account then account_changed(attempt, "disconnected") end
         if had_remote then remote_changed(attempt) end
+        if had_standings then standings_changed(attempt) end
         for _, request in pairs(pending) do
             result(attempt, request, false, nil, reason)
         end
@@ -340,12 +385,13 @@ return function(Transport, make_timer, emit, settings)
                     attempt.pending[action] = nil
                     kill(request.timer)
                     if request.identity then
-                        local canceled
+                        local canceled, canceled_standings
                         if attempt.account_state == "logged_in" then
                             -- Initialize before the account event so other
                             -- plugins already see that preferences are loading.
                             attempt.remote = {state = "loading"}
                             attempt.remote_wanted = true
+                            attempt.standings = new_standings(json_null, read_clock)
                         elseif request.identity == "logout" then
                             -- The server discards outstanding identity-scoped
                             -- reads on logout. TCP orders any earlier reply
@@ -354,20 +400,40 @@ return function(Transport, make_timer, emit, settings)
                             canceled = attempt.pending[preferences_reply]
                             attempt.pending[preferences_reply] = nil
                             if canceled then kill(canceled.timer) end
+                            canceled_standings = attempt.pending[standings_reply]
+                            attempt.pending[standings_reply] = nil
+                            if canceled_standings then kill(canceled_standings.timer) end
+                            attempt.standings = nil
                             attempt.remote, attempt.remote_wanted = nil, false
                         end
                         account_changed(attempt, reason)
                         if active == attempt and attempt.account_state == "logged_in" then
                             remote_changed(attempt)
+                            if active == attempt and attempt.account_state == "logged_in" then
+                                standings_changed(attempt)
+                            end
                         end
+                        if canceled_standings then result(attempt, canceled_standings, false, nil, "logged out") end
                         if canceled then result(attempt, canceled, false, nil, "logged out") end
                     elseif request.remote_character then
                         apply_remote_reply(attempt, request, message)
+                    elseif request.standing_token then
+                        local cache = attempt.account_state == "logged_in" and attempt.standings
+                        if cache and cache.Apply(request.standing_token, message) then
+                            standings_changed(attempt)
+                        end
                     end
                     result(attempt, request, true, message)
                 elseif action == "settings.invalidated"
                     and (message.scope == "account" or message.scope == "character") then
                     queue_remote(attempt)
+                elseif attempt.account_state == "logged_in" and attempt.standings then
+                    if action == "standing.invalidated" then
+                        attempt.standings.Refresh()
+                        standings_changed(attempt)
+                    elseif action == "standing.changed" and attempt.standings.Changed(message) then
+                        standings_changed(attempt)
+                    end
                 end
                 -- All messages, including unsolicited updates, are events.
                 notify("MESSAGE", {
@@ -413,7 +479,7 @@ return function(Transport, make_timer, emit, settings)
 
     -- The caller names the expected reply. Local IDs are not sent on the
     -- wire. At most one request may wait for a particular action.
-    request_message = function(message, reply_action, identity, remote_character)
+    request_message = function(message, reply_action, identity, remote_character, standing_token)
         local attempt = active
         if not attempt or attempt.state ~= "connected" then
             return nil, "not connected"
@@ -429,7 +495,7 @@ return function(Transport, make_timer, emit, settings)
         request_id = request_id + 1
         local request = {
             id = request_id, action = message.action, reply = reply_action, timer = timer,
-            identity = identity, remote_character = remote_character,
+            identity = identity, remote_character = remote_character, standing_token = standing_token,
             vo_character_id = identity == "login" and message.vo_character_id or nil,
         }
         attempt.pending[reply_action] = request
@@ -457,6 +523,10 @@ return function(Transport, make_timer, emit, settings)
                 if active ~= attempt or attempt.pending[reply_action] ~= request then
                     return request.id
                 end
+                clear_standings(attempt)
+                if active ~= attempt or attempt.pending[reply_action] ~= request then
+                    return request.id
+                end
             end
         end
         local sent, err = attempt.transport:Send(message)
@@ -469,8 +539,10 @@ return function(Transport, make_timer, emit, settings)
             kill(timer)
             if identity then
                 attempt.account_state = previous_state
+                if identity == "logout" then attempt.standings = new_standings(json_null, read_clock) end
                 account_changed(attempt, "request not sent")
-                if identity == "logout" then
+                if identity == "logout" and active == attempt and attempt.account_state == "logged_in" then
+                    standings_changed(attempt)
                     queue_remote(attempt)
                     maybe_refresh(attempt)
                 end
@@ -483,16 +555,30 @@ return function(Transport, make_timer, emit, settings)
 
     maybe_refresh = function(attempt)
         if active ~= attempt or attempt.state ~= "connected"
-            or attempt.account_state ~= "logged_in" or not attempt.remote_wanted then return end
-        -- The server serializes identity-scoped operations. Let any RPC
-        -- already sent by the caller finish before starting a background read.
+            or attempt.account_state ~= "logged_in" then return end
+        -- Serialize the background reads with all already-pending RPCs.
+        -- Preferences have priority, then one page of the standings cache.
         for _ in pairs(attempt.pending) do return end
-        attempt.remote_wanted = false
-        local id, err = request_message({action = preferences_action}, preferences_reply,
-            nil, attempt.character)
-        if not id and active == attempt and attempt.account_state == "logged_in" then
+        if attempt.remote_wanted then
+            attempt.remote_wanted = false
+            local id, err = request_message({action = preferences_action}, preferences_reply,
+                nil, attempt.character)
+            if id then return end
+            if active ~= attempt or attempt.account_state ~= "logged_in" then return end
             attempt.remote = {state = "error", reason = err or "Could not request settings"}
             remote_changed(attempt)
+        end
+        if active ~= attempt or attempt.account_state ~= "logged_in" then return end
+        for _ in pairs(attempt.pending) do return end
+        if attempt.remote_wanted then return end
+        local cache = attempt.standings
+        if not cache then return end
+        local message, token = cache.NextRequest()
+        if not message then return end
+        local id, err = request_message(message, standings_reply, nil, nil, token)
+        if not id and active == attempt and attempt.account_state == "logged_in"
+            and attempt.standings == cache and cache.SendFailed(token, err) then
+            standings_changed(attempt)
         end
     end
 
@@ -513,6 +599,11 @@ return function(Transport, make_timer, emit, settings)
         if (type(message) == "table" and message.action == preferences_action)
             or reply_action == preferences_reply or reply_action == "settings.invalidated" then
             return nil, "Use the remote settings API"
+        end
+        if (type(message) == "table" and message.action == standings_action)
+            or reply_action == standings_reply or reply_action == "standing.changed"
+            or reply_action == "standing.invalidated" then
+            return nil, "Use the standings cache API"
         end
         if type(message) == "table" and (message.action == "settings.set"
             or message.action == "private.settings.set") then

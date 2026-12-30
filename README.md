@@ -7,7 +7,7 @@ It will not need RmlUi or IUP.
 The optional RmlUi interface lives at
 https://github.com/haxmeister/VO-Skynet-RmlUi.
 
-## Current step: remote game login
+## Current step: alliance standings and warranties
 
 This branch contains our TCP library and a strict port of Lunajson
 1.2.4 that does not use metatables. The strict port passed 47 compatibility
@@ -56,6 +56,13 @@ To test live communication, start the updated local SkyNet server
 | `/skynet account logout` | Logs out without closing the connection. |
 | `/skynet settings` | Shows the current server-backed account and character settings. |
 | `/skynet settings refresh` | Requests fresh plugin settings from the server. |
+| `/skynet standing` | Shows the alliance cache status. |
+| `/skynet standing refresh` | Reloads the alliance cache. |
+| `/skynet standing target` | Shows standing and warranty for the current target. |
+| `/skynet standing set <ally/neutral/kos> [note]` | Sets the targeted player's base standing. |
+| `/skynet standing remove` | Removes the targeted player's base standing. |
+| `/skynet warranty grant <seconds>` | Grants or extends the target's warranty. |
+| `/skynet warranty revoke` | Revokes the target's warranty. |
 | `/skynet disconnect` | Closes the connection. |
 
 Wait for the Connected message before sending a ping. You can ping
@@ -176,10 +183,44 @@ the current login. It is cleared on logout or disconnect.
 
 The initial preferences are public and alliance chat display (account
 wide), and target-standing display (per character). The core makes
-these values available for future interface plugins; the display
-features themselves are not implemented yet. No UI toolkit is required.
-Settings are changed through the website API; the website controls are
-the next step. Use the updated server with the settings API.
+these values available for interface plugins. Automatic target-standing
+and chat displays are not implemented yet. An explicit command still
+works if its automatic display preference is off. No UI toolkit is
+required. Settings are changed on the website.
+
+### Alliance standings and warranties
+
+Use a server running schema 21 or later. After logging in, the client
+loads the current alliance's standing and warranty records into memory.
+Run `/skynet standing` to see whether the complete cache is ready.
+If your character has no alliance or cannot read standings, the status
+will be unavailable. Joining an alliance or changing permissions will
+refresh it automatically.
+
+Target another player with a confirmed VO ID. If you are allowed to
+edit standings and warranties, try:
+
+~~~text
+/skynet standing set kos Test pilot
+/skynet standing target
+/skynet warranty grant 120
+/skynet standing target
+/skynet warranty revoke
+/skynet standing remove
+~~~
+
+Wait for each request's result before the next edit. The target command
+uses local data and does not send a lookup request. Protection overrides
+the base standing until it expires. A grant adds seconds to an active
+warranty, or starts a fresh warranty if expired. If the result of a
+grant is lost, check the warranty before retrying.
+
+The client reads server timestamps and estimates remaining time using
+VO's game clock, when available. It does not claim that a warranty is
+active or expired when that clock cannot be read. No timer is needed
+per target. The cache is cleared on logout, disconnection or loss of
+access. The target display is currently a manual chat command; automatic
+display when selecting a player is a separate step.
 
 ### Server settings
 

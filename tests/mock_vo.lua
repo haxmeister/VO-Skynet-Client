@@ -6,6 +6,7 @@ local messages = {}
 local saved, write_mode, writes = {}, nil, 0
 local game_connected, character, character_name = false, 0, nil
 local target_name, target_id, radar_players, radar_names = nil, nil, {}, {}
+local game_time = 1000
 local env
 local load, globals = restricted({
     print = function(message)
@@ -26,6 +27,7 @@ local load, globals = restricted({
             -- VO normally returns nil on success.
         end,
     },
+    gkmisc = {GetGameTime = function() return game_time end},
     IsConnected = function() return game_connected end,
     GetCharacterID = function() return character end,
     GetPlayerName = function(id)
@@ -216,7 +218,9 @@ assert(#sockets == 0 and #timers == 0)
 print("Mock VO module load, command dispatch, probes, settings and exact chat colors: PASS")
 
 local function wire(payload)
-    return string.char(0,0,0,#payload) .. payload
+    local n = #payload
+    return string.char(math.floor(n / 16777216) % 256,
+        math.floor(n / 65536) % 256, math.floor(n / 256) % 256, n % 256) .. payload
 end
 local ping = wire('{"action":"system.ping"}')
 local pong = wire('{"action":"system.pong"}')
@@ -866,6 +870,15 @@ assert(not api.Request({action="private.settings.set"}, "private.settings.set_re
 local invalid_account = wire('{"action":"settings.invalidated","scope":"account"}')
 local invalid_character = wire('{"action":"settings.invalidated","scope":"character"}')
 local preferences_request = wire('{"action":"settings.get"}')
+local standings_request = wire('{"action":"standing.list"}')
+local standings_denied = wire('{"action":"standing.list_result","ok":0,"error":"Confirmed alliance membership required"}')
+local function deny_standings(socket)
+    local sent = table.concat(socket.sent)
+    assert(sent:sub(-#standings_request) == standings_request)
+    socket:read(standings_denied)
+    assert(api.GetStandings().state == "unavailable" and api.Status().pending == 0)
+end
+
 local function preferences_reply(public, alliance, standing, id)
     return wire('{"action":"settings.get_result","ok":1,"character_id":' .. (id or 9)
         .. ',"account":{"show_public_chat":' .. public .. ',"show_alliance_chat":' .. alliance
@@ -884,6 +897,7 @@ assert(last("REMOTE_SETTINGS").state == "loading" and api.Status().pending == 1)
 command("settings", "status")
 assert(messages[#messages] == orange .. white .. " Remote settings: loading" .. white)
 preference_socket:read(preferences_reply("0", "true", "false"))
+deny_standings(preference_socket)
 local current = api.GetRemoteSettings()
 assert(current.state == "ready" and current.character_id == 9)
 assert(current.account.show_public_chat == false and current.account.show_alliance_chat == true
@@ -965,6 +979,7 @@ preference_socket:read(another_login)
 assert(api.GetRemoteSettings().state == "loading" and api.GetRemoteSettings().character_id == 15)
 preference_timer:fire()
 preference_socket:read(preferences_reply("1", "1", "0", 15))
+deny_standings(preference_socket)
 assert(api.GetRemoteSettings().state == "ready" and api.GetRemoteSettings().character_id == 15)
 -- Rejected logout queues a fresh read. A reply while logging out is not
 -- used to repopulate the cache.
@@ -977,6 +992,7 @@ preference_socket:read(wire('{"action":"account.logout_result","ok":0}'))
 assert(api.GetRemoteSettings().state == "loading")
 assert(table.concat(preference_socket.sent):sub(preference_offset + 1) == preferences_request)
 preference_socket:read(preferences_reply("1", "0", "1", 15))
+deny_standings(preference_socket)
 assert(api.GetRemoteSettings().state == "ready")
 -- Read timeout uses the existing connection timeout policy.
 assert(api.RefreshRemoteSettings())
@@ -1002,6 +1018,7 @@ assert(table.concat(preference_socket.sent):sub(preference_offset + 1) == ping)
 preference_socket:read(pong)
 assert(table.concat(preference_socket.sent):sub(preference_offset + 1) == ping .. preferences_request)
 preference_socket:read(preferences_reply("1", "1", "1"))
+deny_standings(preference_socket)
 env.RegisterEvent({SKYNET_CLIENT_REMOTE_SETTINGS = function(_, _, data)
     if data.state == "loading" then api.Disconnect() end
 end}, "SKYNET_CLIENT_REMOTE_SETTINGS")
@@ -1011,3 +1028,240 @@ assert(api.Status().state == "disconnected" and api.GetRemoteSettings().state ==
 assert(#table.concat(preference_socket.sent) == preference_offset)
 env.ProcessEvent("UNLOAD_INTERFACE", {})
 print("Remote settings defer behind login listener RPC and reentrant disconnect: PASS")
+
+-- A complete standing cache belongs to this login, and uses permanent VO
+-- IDs, not Skynet IDs or display names. No partial list is ever readable.
+reload()
+local function json_wire(value)
+    local payload, err = json.encode(value)
+    assert(payload, err)
+    return wire(payload)
+end
+local function row(id, name, base, expiry, note)
+    return {vo_character_id = id, name = name, standing = base or json.null,
+        note = note or "", warranty_expires_at = expiry}
+end
+local function standing_page(revision, records, next_after, alliance_id, server_time)
+    records[0] = #records
+    return json_wire({action = "standing.list_result", ok = 1,
+        alliance_id = alliance_id or 5, revision = revision, server_time = server_time or 1000000,
+        records = records, next_after = next_after or json.null})
+end
+local function standing_change(revision, id, record, alliance_id, server_time)
+    return json_wire({action = "standing.changed", alliance_id = alliance_id or 5,
+        revision = revision, server_time = server_time or 1000000,
+        vo_character_id = id, record = record or json.null})
+end
+local invalid_standings = wire('{"action":"standing.invalidated"}')
+assert(api.GetStandings().state == "not_logged_in" and not api.RefreshStandings())
+assert(not api.GetStanding(98765))
+assert(not api.Request({action="standing.list"}, "standing.list_result"))
+assert(not api.Request({action="system.ping"}, "standing.list_result"))
+assert(not api.Request({action="system.ping"}, "standing.changed"))
+assert(not api.Request({action="system.ping"}, "standing.invalidated"))
+
+assert(api.Connect())
+local standing_socket = sockets[#sockets]
+standing_socket:ready()
+assert(api.Login("LocalPilot", "test password"))
+local start = #table.concat(standing_socket.sent)
+standing_socket:read(login_success)
+assert(api.GetStandings().state == "loading" and last("STANDINGS").character_id == 9)
+assert(table.concat(standing_socket.sent):sub(start + 1) == preferences_request)
+standing_socket:read(preferences_reply("1", "1", "1"))
+assert(table.concat(standing_socket.sent):sub(start + 1) == preferences_request .. standings_request)
+assert(api.Status().pending == 1)
+
+-- A concurrent edit invalidates a partial revision, including a page
+-- already in flight. Old pages cannot become the new collection.
+local first_page = {}
+for i = 1, 16 do first_page[i] = row(i, "Pilot " .. i, "ally") end
+start = #table.concat(standing_socket.sent)
+standing_socket:read(standing_page(7, first_page, 16))
+local next_page = decode_last(standing_socket, start)
+assert(next_page.action == "standing.list" and next_page.after == 16 and next_page.revision == 7)
+assert(api.GetStandings().state == "loading" and not api.GetStanding(1))
+start = #table.concat(standing_socket.sent)
+standing_socket:read(standing_change(8, 1, row(1, "Pilot 1", "kos")))
+standing_socket:read(invalid_standings .. invalid_standings)
+assert(#table.concat(standing_socket.sent) == start and api.GetStandings().state == "loading")
+standing_socket:read(standing_page(7, {row(17, "Old pilot", "ally")}))
+assert(table.concat(standing_socket.sent):sub(start + 1) == standings_request)
+assert(api.GetStandings().state == "loading" and not api.GetStanding(17))
+
+-- The next two pages are consistent, numeric and complete. Same display
+-- name, different IDs: one is protected, the other is a separate ally.
+first_page[1] = row(1, "Same Name", "kos", 1000060, "Bought protection")
+game_time = 1000
+start = #table.concat(standing_socket.sent)
+standing_socket:read(standing_page(8, first_page, 16))
+next_page = decode_last(standing_socket, start)
+assert(next_page.after == 16 and next_page.revision == 8)
+standing_socket:read(standing_page(8, {row(17, "Same Name", "ally")}))
+local snap = api.GetStandings()
+assert(snap.state == "ready" and snap.count == 17 and snap.revision == 8
+    and snap.alliance_id == 5 and snap.character_id == 9 and snap.server_time == 1000000)
+assert(last("STANDINGS").count == 17 and api.Status().pending == 0)
+snap.count, last("STANDINGS").revision = 0, 999
+assert(api.GetStandings().count == 17 and api.GetStandings().revision == 8)
+local protected = api.GetStanding(1)
+assert(protected.standing == "kos" and protected.effective_standing == "protected"
+    and protected.warranty_remaining_seconds == 60)
+assert(api.GetStanding(17).effective_standing == "ally")
+assert(api.GetStanding(98765) == nil and select(2, api.GetStanding(98765)) == nil)
+assert(select(2, api.GetStanding("1")) == "Invalid VO character ID")
+protected.standing = "ally"
+assert(api.GetStanding(1).standing == "kos")
+game_time = 21000
+assert(api.GetStanding(1).warranty_remaining_seconds == 40)
+game_time = 61000
+assert(api.GetStanding(1).warranty_remaining_seconds == 0 and api.GetStanding(1).effective_standing == "kos")
+game_time = 500 -- clock moved backwards; no live claim until re-anchored
+assert(api.GetStanding(1).effective_standing == nil)
+game_time = 90000
+assert(api.GetStanding(1).effective_standing == nil)
+print("Standing cache login, paging, invalidations, ID isolation, copied records and warranty time: PASS")
+
+-- Apply only the next revision and handle a tombstone by ID.
+game_time = 100000
+standing_socket:read(standing_change(9, 1, row(1, "Same Name", "kos", 1000060, "Bought protection")))
+assert(api.GetStanding(1).effective_standing == "protected" and api.GetStandings().revision == 9)
+standing_socket:read(standing_change(8, 1, row(1, "Wrong name", "ally")))
+assert(api.GetStanding(1).name == "Same Name" and api.GetStandings().revision == 9)
+standing_socket:read(standing_change(10, 17, nil))
+assert(api.GetStandings().count == 16 and not api.GetStanding(17))
+target_name, target_id, radar_players, radar_names = "Same Name", 1, {1}, {[1] = "Same Name"}
+start = #table.concat(standing_socket.sent)
+command("standing")
+assert(messages[#messages]:find("ready (16 records, revision 10)", 1, true))
+command("standing", "target")
+assert(messages[#messages-2]:find("Standing: PROTECTED", 1, true))
+assert(messages[#messages]:find("60 seconds remaining", 1, true))
+assert(#table.concat(standing_socket.sent) == start)
+-- A missing or ambiguous target must never produce an edit or lookup.
+radar_players, radar_names[17] = {1,17}, "Same Name"
+command("standing", "set", "ally")
+assert(messages[#messages]:find("Target ID could not be confirmed", 1, true))
+assert(#table.concat(standing_socket.sent) == start)
+radar_players = {1}
+command("standing", "set", "kos", "New", "note")
+local edit = decode_last(standing_socket, start)
+assert(edit.action == "standing.set" and edit.vo_character_id == 1 and edit.name == "Same Name"
+    and edit.standing == "kos" and edit.note == "New note")
+standing_socket:read(standing_change(11, 1, row(1, "Same Name", "kos", 1000060, "New note")))
+standing_socket:read(wire('{"action":"standing.set_result","ok":1,"alliance_id":5,"revision":11}'))
+assert(messages[#messages]:find("Standing saved", 1, true) and api.GetStanding(1).note == "New note")
+start = #table.concat(standing_socket.sent)
+command("warranty", "grant", "1.5")
+assert(#table.concat(standing_socket.sent) == start)
+command("warranty", "grant", "120")
+edit = decode_last(standing_socket, start)
+assert(edit.action == "warranty.grant" and edit.vo_character_id == 1
+    and edit.name == "Same Name" and edit.duration_seconds == 120)
+standing_socket:read(wire('{"action":"warranty.grant_result","ok":1,"alliance_id":5,"revision":12}'))
+standing_socket:read(standing_change(12, 1, row(1, "Same Name", "kos", 1000180, "New note")))
+assert(api.GetStanding(1).warranty_remaining_seconds == 180)
+start = #table.concat(standing_socket.sent)
+command("standing", "remove")
+edit = decode_last(standing_socket, start)
+assert(edit.action == "standing.remove" and edit.vo_character_id == 1 and edit.name == nil)
+standing_socket:read(standing_change(13, 1, row(1, "Same Name", nil, 1000180)))
+standing_socket:read(wire('{"action":"standing.remove_result","ok":1,"alliance_id":5,"revision":13}'))
+assert(not api.GetStanding(1).standing and api.GetStanding(1).effective_standing == "protected")
+start = #table.concat(standing_socket.sent)
+command("warranty", "revoke")
+edit = decode_last(standing_socket, start)
+assert(edit.action == "warranty.revoke" and edit.vo_character_id == 1)
+standing_socket:read(standing_change(14, 1, nil))
+standing_socket:read(wire('{"action":"warranty.revoke_result","ok":1,"alliance_id":5,"revision":14}'))
+assert(not api.GetStanding(1) and api.GetStandings().count == 15)
+print("Standing cache changes, tombstones, local target output, and confirmed target writes: PASS")
+
+-- A gap, mismatch, denied read, or malformed page must clear the cache.
+-- The client never keeps private old data after an access change.
+start = #table.concat(standing_socket.sent)
+standing_socket:read(standing_change(16, 2, row(2, "Pilot 2", "kos")))
+assert(api.GetStandings().state == "loading" and not api.GetStanding(2))
+assert(table.concat(standing_socket.sent):sub(start + 1) == standings_request)
+standing_socket:read(standing_page(16, {row(2, "Pilot 2", "kos")}))
+assert(api.GetStanding(2).standing == "kos")
+standing_socket:read(standing_change(17, 2, row(3, "Wrong ID", "kos")))
+assert(api.GetStandings().state == "loading" and not api.GetStanding(2))
+standing_socket:read(standing_page(17, {row(2, "Pilot 2", "kos"),row(2, "Duplicate", "ally")}))
+assert(api.GetStandings().state == "error" and not api.GetStanding(2) and api.Status().pending == 0)
+assert(api.RefreshStandings())
+standing_socket:read(standing_page(18, {row(2, "New Pilot", "ally")}))
+assert(api.GetStandings().state == "ready")
+standing_socket:read(invalid_standings)
+assert(api.GetStandings().state == "loading" and not api.GetStanding(2))
+standing_socket:read(wire('{"action":"standing.list_result","ok":0,"error":"Alliance permission required: standing_read"}'))
+assert(api.GetStandings().state == "unavailable" and api.Status().pending == 0)
+standing_socket:read(invalid_standings)
+standing_socket:read(standing_page(1, {row(2, "Other alliance Pilot", "neutral")}, nil, 6))
+assert(api.GetStandings().alliance_id == 6 and api.GetStanding(2).standing == "neutral")
+-- A foreign-alliance event invalidates the snapshot, not just one record.
+standing_socket:read(standing_change(2, 2, row(2, "Wrong", "kos"), 5))
+assert(api.GetStandings().state == "loading" and not api.GetStanding(2))
+standing_socket:read(standing_page(1, {}, nil, 6))
+assert(api.GetStandings().count == 0)
+-- Explicit refresh defers behind unrelated requests.
+assert(api.Request({action="system.ping"}, "system.pong"))
+start = #table.concat(standing_socket.sent)
+command("standing", "refresh")
+assert(#table.concat(standing_socket.sent) == start and api.GetStandings().state == "loading")
+standing_socket:read(pong)
+assert(table.concat(standing_socket.sent):sub(start + 1) == standings_request)
+local standing_timer = timers[#timers]
+assert(api.Logout())
+assert(api.GetStandings().state == "not_logged_in" and not api.GetStanding(2))
+assert(last("STANDINGS").state == "not_logged_in")
+standing_socket:read(logout_success)
+assert(api.Status().pending == 0 and standing_timer.killed)
+standing_timer:fire()
+assert(api.Status().state == "connected")
+assert(api.Login("LocalPilot", "test password"))
+standing_socket:read(another_login)
+standing_socket:read(preferences_reply("1", "1", "1", 15))
+standing_socket:read(standing_page(1, {row(3, "New login", "ally")}, nil, 7))
+assert(api.GetStandings().character_id == 15 and api.GetStandings().alliance_id == 7 and not api.GetStanding(2))
+assert(api.GetStanding(3).standing == "ally")
+assert(api.RefreshStandings())
+timers[#timers]:fire()
+assert(api.GetStandings().state == "not_logged_in" and not api.GetStanding(3))
+assert(api.Status().state == "disconnected" and last("STATE").reason == "request timed out: standing.list")
+assert(writes == preference_writes)
+target_name, target_id, radar_players, radar_names = nil, nil, {}, {}
+env.ProcessEvent("UNLOAD_INTERFACE", {})
+print("Standing cache revision gaps, malformed pages, permission denial, identity isolation and timeout: PASS")
+
+-- Clock access is optional in the VO sandbox. A full cache remains useful
+-- even when the clock API throws or is unavailable.
+reload()
+assert(api.Connect())
+standing_socket = sockets[#sockets]
+standing_socket:ready()
+assert(api.Login("LocalPilot", "test password"))
+standing_socket:read(login_success)
+standing_socket:read(preferences_reply("1", "1", "1"))
+local saved_clock = env.gkmisc
+env.gkmisc = nil
+standing_socket:read(standing_page(5, first_page, 16))
+start = #table.concat(standing_socket.sent)
+standing_socket:read(wire('{"action":"standing.list_result","ok":0,"error":"Standings changed; restart list"}'))
+assert(table.concat(standing_socket.sent):sub(start + 1) == standings_request)
+assert(api.GetStandings().state == "loading" and not api.GetStanding(1))
+standing_socket:read(standing_page(6, {row(1, "Same Name", "kos", 1000060)}))
+assert(api.GetStandings().state == "ready" and api.GetStandings().estimated_server_time == nil)
+assert(api.GetStanding(1).standing == "kos" and api.GetStanding(1).warranty_expires_at == 1000060)
+assert(api.GetStanding(1).effective_standing == nil and api.GetStanding(1).warranty_remaining_seconds == nil)
+env.gkmisc = saved_clock
+-- Reentrant consumers can disconnect before the scheduler sends a refresh.
+env.RegisterEvent({SKYNET_CLIENT_STANDINGS = function(_, _, data)
+    if data.state == "loading" then api.Disconnect() end
+end}, "SKYNET_CLIENT_STANDINGS")
+start = #table.concat(standing_socket.sent)
+standing_socket:read(invalid_standings)
+assert(api.Status().state == "disconnected" and api.GetStandings().state == "not_logged_in")
+assert(#table.concat(standing_socket.sent) == start)
+env.ProcessEvent("UNLOAD_INTERFACE", {})
+print("Standing cache server paging restart, unavailable clock and reentrant disconnect: PASS")
