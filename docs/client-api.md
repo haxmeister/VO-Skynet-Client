@@ -70,9 +70,9 @@ automatic connection even if the preference is on.
 ### Game account login
 
 After connecting and entering the game, call `Login(username, password)`
-with **game** credentials. It obtains the current name from VO using
-`GetPlayerName()` and sends `account.login` with that name. Callers do not
-supply a character name. Public login requires game credentials linked
+with **game** credentials. It obtains the current name and permanent ID
+from VO using `GetPlayerName()` and `GetCharacterID()`. The request sends
+`character_name` and `vo_character_id`; callers cannot supply either. Public login requires game credentials linked
 to a website-managed account. Never enter the website password here. VO may
 keep its own command history. Login with supplied credentials does not
 save them automatically.
@@ -80,8 +80,11 @@ save them automatically.
 Use `GetAccount()` or the ACCOUNT event to see the result. A login request
 ID only means the request started. Account state is one of `logged_out`,
 `logging_in`, `logged_in`, or `logging_out`. A successful login includes
-`player = {id, username}` and `character = {id, player_id, name}`.
-These are Skynet IDs and names, not proof of VO character ownership.
+`player = {id, username}` and `character = {id, player_id, name, vo_character_id}`.
+The first two IDs in the character are Skynet IDs; `vo_character_id`
+is the permanent VO ID supplied by the game. The core verifies that the
+reply confirms the requested VO ID before accepting the login. This
+does not prove VO character ownership.
 Player and character fields are absent when logged out. They remain
 available during logout until the server confirms it. The core serializes
 login and logout and resets identity on disconnect.

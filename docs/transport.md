@@ -64,6 +64,7 @@ Install the updated core, restart VO, and use:
 - `/skynet ping`: send system.ping and receive system.pong on the existing
   connection. Repeat without reconnecting.
 - `/skynet account`: show the connection's account status.
+- `/skynet account character`: show the current VO character name and permanent ID.
 - `/skynet account set <username> <password>`: save game credentials for the current endpoint.
 - `/skynet account clear`: remove the saved login.
 - `/skynet account auto [on | off]`: view or set automatic login.

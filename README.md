@@ -47,6 +47,7 @@ To test live communication, start the updated local SkyNet server
 | `/skynet status` | Shows connection state and pending requests. |
 | `/skynet ping` | Sends a public system ping on the open connection. |
 | `/skynet account` | Shows the current account status. |
+| `/skynet account character` | Shows the current VO character name and permanent ID. |
 | `/skynet account set <username> <password>` | Saves game credentials for the current server. |
 | `/skynet account clear` | Clears saved game credentials and turns off automatic login. |
 | `/skynet account auto [on/off]` | Shows or saves the automatic login preference. |
@@ -86,6 +87,11 @@ own disposable local test credentials):
 
 The server associates the current VO character automatically. A successful
 login prints the character name. Logout leaves the TCP connection open.
+The plugin requires a server that supports permanent VO character IDs
+(schema 18 or later). If a legacy character needs linking, run
+`/skynet account character` and ask the Skynet administrator to confirm
+the original character ID on the website. The plugin refuses a login
+reply that does not confirm the same VO character ID.
 Login failure does not disconnect a working connection, so you can try
 again. Closing the connection or leaving the game clears the account state.
 
@@ -116,7 +122,7 @@ To avoid typing your game credentials every time, save them once:
 
 Use the game credentials for your selected server instead of the examples. With
 both automatic preferences on, the plugin connects and logs in when you
-enter the game. It waits until the current character name is available.
+enter the game. It waits until the current character name and permanent ID are available.
 It attempts login once per connection; a failed login or manual logout
 does not cause another automatic login on that connection.
 

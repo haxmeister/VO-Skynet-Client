@@ -95,6 +95,10 @@ local function emit(name, data)
     elseif name == "SKYNET_CLIENT_ACCOUNT" then
         if data.reason == "login rejected" then
             report_error("Login failed. Check your game credentials.")
+        elseif data.reason == "legacy character unlinked" then
+            report_error("Ask a Skynet administrator to link your original character. Use /skynet account character.")
+        elseif data.reason == "VO character owned" then
+            report_error("This VO character ID belongs to another Skynet account. Contact an administrator.")
         elseif data.reason == "logout rejected" then
             report_error("Account logout failed")
         elseif data.reason == "logout complete" then
@@ -193,15 +197,20 @@ local function ping()
     if not id then report_error("Ping failed: " .. tostring(err)) end
 end
 
--- Ask VO for its current character, not a name supplied by the command
--- or an optional UI. The old Skynet plugin uses GetPlayerName() for this.
+-- Obtain the display name and permanent character ID only from VO.
 local function current_character()
     if not already_in_game() then return nil, "Enter the game before logging in to Skynet" end
-    local ok, name = pcall(function() return GetPlayerName() end)
-    if not ok or type(name) ~= "string" or name == "" then
+    local ok, name, id = pcall(function()
+        local before = GetCharacterID()
+        local current_name = GetPlayerName()
+        if before ~= GetCharacterID() then return nil end
+        return current_name, before
+    end)
+    if not ok or type(name) ~= "string" or name == "" or type(id) ~= "number"
+        or not (id >= 1 and id <= 999999999999999 and id == math.floor(id)) then
         return nil, "Current game character unavailable"
     end
-    return name
+    return name, id
 end
 
 local function login(username, password)
@@ -211,11 +220,11 @@ local function login(username, password)
         username, password = settings.GetSavedCredentials()
         if not username then return nil, password end
     end
-    local name, err = current_character()
-    if not name then return nil, err end
+    local name, vo_id = current_character()
+    if not name then return nil, vo_id end
     -- An explicit login also counts as an attempt on this connection.
     login_attempted = status.connection_id
-    return session.Login(username, password, name)
+    return session.Login(username, password, name, vo_id)
 end
 
 maybe_auto_login = function()
@@ -226,12 +235,12 @@ maybe_auto_login = function()
         or login_attempted == status.connection_id then return end
     -- The VO character may not be ready immediately on entering the game.
     -- Wait for a later game event; never retry an authentication request.
-    local name = current_character()
+    local name, vo_id = current_character()
     if not name then return end
     local username, password = settings.GetSavedCredentials()
     if not username then return end
     login_attempted = status.connection_id
-    local id, err = session.Login(username, password, name)
+    local id, err = session.Login(username, password, name, vo_id)
     if not id then report_error("Automatic login failed: " .. tostring(err)) end
 end
 
@@ -275,6 +284,12 @@ local function account_command(args)
         show_account_preferences()
         return
     end
+    if action == "character" and not args[3] then
+        local name, vo_id = current_character()
+        if not name then report_error(vo_id); return end
+        report("Current VO character: " .. name .. " (VO ID " .. string.format("%.0f", vo_id) .. ")")
+        return
+    end
     local id, err
     if action == "set" and args[3] and args[4] then
         id, err = session.SetCredentials(args[3], table.concat(args, " ", 4))
@@ -300,7 +315,7 @@ local function account_command(args)
     elseif action == "logout" and not args[3] then
         id, err = session.Logout()
     else
-        report_error("Usage: /skynet account [status | set <username> <password> | clear | auto [on | off] | login [<username> <password>] | logout]")
+        report_error("Usage: /skynet account [status | character | set <username> <password> | clear | auto [on | off] | login [<username> <password>] | logout]")
         return
     end
     if not id then report_error(err) end
@@ -388,6 +403,7 @@ local function help()
     report("/skynet status - Show connection status")
     report("/skynet ping - Test the connection")
     report("/skynet account - Show account status")
+    report("/skynet account character - Show the current permanent VO character ID")
     report("/skynet account set <username> <password> - Save game credentials")
     report("/skynet account clear - Clear saved game credentials")
     report("/skynet account auto [on | off] - Automatic login preference")

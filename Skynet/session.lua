@@ -32,7 +32,7 @@ return function(Transport, make_timer, emit, settings)
             connection_id = attempt and attempt.id or nil,
             player = player and {id = player.id, username = player.username} or nil,
             character = character and {id = character.id, player_id = character.player_id,
-                name = character.name} or nil,
+                name = character.name, vo_character_id = character.vo_character_id} or nil,
         }
     end
 
@@ -270,6 +270,11 @@ return function(Transport, make_timer, emit, settings)
         if request.identity == "login" then
             if not success then
                 attempt.account_state = "logged_out"
+                if message.error == "Legacy character needs administrator linking" then
+                    return true, "legacy character unlinked"
+                elseif message.error == "VO character ID belongs to another Skynet account" then
+                    return true, "VO character owned"
+                end
                 return true, "login rejected"
             end
             local player, character = message.player, message.character
@@ -279,9 +284,13 @@ return function(Transport, make_timer, emit, settings)
                 or not nonempty(character.name) then
                 return false
             end
+            if not positive_id(character.vo_character_id)
+                or character.vo_character_id ~= request.vo_character_id then
+                return false, "VO character ID missing or mismatched in login reply"
+            end
             attempt.player = {id = player.id, username = player.username}
             attempt.character = {id = character.id, player_id = character.player_id,
-                name = character.name}
+                name = character.name, vo_character_id = character.vo_character_id}
             attempt.account_state = "logged_in"
         elseif success then
             attempt.account_state, attempt.player, attempt.character = "logged_out", nil, nil
@@ -322,7 +331,7 @@ return function(Transport, make_timer, emit, settings)
                         local valid
                         valid, reason = apply_account_reply(attempt, request, message)
                         if not valid then
-                            finish(attempt, "invalid account reply", true)
+                            finish(attempt, reason or "invalid account reply", true)
                             return
                         end
                     end
@@ -419,6 +428,7 @@ return function(Transport, make_timer, emit, settings)
         local request = {
             id = request_id, action = message.action, reply = reply_action, timer = timer,
             identity = identity, remote_character = remote_character,
+            vo_character_id = identity == "login" and message.vo_character_id or nil,
         }
         attempt.pending[reply_action] = request
         if not arm(timer, function()
@@ -509,7 +519,7 @@ return function(Transport, make_timer, emit, settings)
         return request_message(message, reply_action)
     end
 
-    function session.Login(username, password, character_name)
+    function session.Login(username, password, character_name, vo_character_id)
         local attempt = active
         if not attempt or attempt.state ~= "connected" then return nil, "not connected" end
         if attempt.account_state ~= "logged_out" then
@@ -525,9 +535,12 @@ return function(Transport, make_timer, emit, settings)
             return nil, "Enter a game password"
         end
         if not nonempty(character_name) then return nil, "Current game character unavailable" end
+        if not positive_id(vo_character_id) or vo_character_id > 999999999999999 then
+            return nil, "Current game character unavailable"
+        end
         return request_message({
             action = "account.login", username = username, password = password,
-            character_name = character_name,
+            character_name = character_name, vo_character_id = vo_character_id,
         }, "account.login_result", "login")
     end
 

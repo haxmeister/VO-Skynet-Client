@@ -437,6 +437,8 @@ game_connected, character = true, 123
 env.ProcessEvent("PLAYER_ENTERED_GAME", {})
 assert(not api.Login("LocalPilot", "test password"))
 character_name = "Current Pilot"
+command("account", "character")
+assert(messages[#messages] == orange .. white .. " Current VO character: Current Pilot (VO ID 123)" .. white)
 assert(not api.Login("bad username", "test password"))
 assert(not api.Login("LocalPilot", ""))
 assert(not api.Request({action="account.login", username="LocalPilot", password="test"}, "account.login_result"))
@@ -454,14 +456,14 @@ local function decode_last(socket, offset)
     return message
 end
 local login_failure = wire('{"action":"account.login_result","ok":0,"error":"Invalid username or password"}')
-local login_success = wire('{"action":"account.login_result","ok":1,"player":{"id":7,"username":"LocalPilot"},"character":{"id":9,"player_id":7,"name":"Current Pilot"}}')
+local login_success = wire('{"action":"account.login_result","ok":1,"player":{"id":7,"username":"LocalPilot"},"character":{"id":9,"player_id":7,"name":"Current Pilot","vo_character_id":123}}')
 local logout_success = wire('{"action":"account.logout_result","ok":1}')
 local old_writes = writes
 local password = "disposable game password"
 command("account", "login", "LocalPilot", "disposable", "game", "password")
 local request = decode_last(account_socket, 0)
 assert(request.action == "account.login" and request.username == "LocalPilot"
-    and request.password == password and request.character_name == character_name)
+    and request.password == password and request.character_name == character_name and request.vo_character_id == 123)
 assert(api.GetAccount().state == "logging_in" and api.Status().account_state == "logging_in")
 assert(last("ACCOUNT").state == "logging_in")
 assert(not api.Login("LocalPilot", password) and not api.Logout())
@@ -481,7 +483,7 @@ assert(last("REQUEST_RESULT").request_id == login_id and last("REQUEST_RESULT").
 assert(last("ACCOUNT").character.name == character_name)
 assert(messages[#messages] == orange .. white .. " Logged in as Current Pilot" .. white)
 local identity = api.GetAccount()
-assert(identity.player.id == 7 and identity.character.id == 9)
+assert(identity.player.id == 7 and identity.character.id == 9 and identity.character.vo_character_id == 123)
 identity.character.name = "tampered"
 last("ACCOUNT").player.username = "tampered"
 assert(api.GetAccount().player.username == "LocalPilot" and api.GetAccount().character.name == character_name)
@@ -526,6 +528,17 @@ assert(api.Connect())
 account_socket = sockets[#sockets]
 account_socket:ready()
 assert(api.Login("LocalPilot", password))
+account_socket:read(wire('{"action":"account.login_result","ok":1,"player":{"id":7,"username":"LocalPilot"},"character":{"id":9,"player_id":7,"name":"Current Pilot","vo_character_id":456}}'))
+assert(api.Status().state == "disconnected" and api.GetAccount().state == "logged_out")
+assert(last("STATE").reason == "VO character ID missing or mismatched in login reply")
+assert(api.Connect())
+account_socket = sockets[#sockets]
+account_socket:ready()
+assert(api.Login("LocalPilot", password))
+account_socket:read(wire('{"action":"account.login_result","ok":0,"error":"Legacy character needs administrator linking"}'))
+assert(last("ACCOUNT").reason == "legacy character unlinked")
+assert(api.GetAccount().state == "logged_out")
+assert(api.Login("LocalPilot", password))
 account_socket:read(login_success)
 env.ProcessEvent("PLAYER_LOGGED_OUT", {})
 assert(api.Status().state == "disconnected" and not api.GetAccount().character)
@@ -538,7 +551,7 @@ local remote_writes = writes
 assert(api.Login("LocalPilot", password))
 local remote_request = decode_last(account_socket, 0)
 assert(remote_request.action == "account.login" and remote_request.username == "LocalPilot"
-    and remote_request.password == password and remote_request.character_name == character_name)
+    and remote_request.password == password and remote_request.character_name == character_name and remote_request.vo_character_id == 123)
 assert(api.GetAccount().state == "logging_in")
 account_socket:read(login_success)
 assert(api.GetAccount().state == "logged_in")
@@ -608,7 +621,7 @@ character_name = "Current Pilot"
 env.ProcessEvent("PLAYER_ENTERED_SECTOR", {})
 local sent = decode_last(saved_socket, 0)
 assert(sent.username == "LocalPilot" and sent.password == persisted_secret
-    and sent.character_name == character_name)
+    and sent.character_name == character_name and sent.vo_character_id == 123)
 assert(api.GetAccount().state == "logging_in")
 env.ProcessEvent("PLAYER_ENTERED_SECTOR", {})
 saved_socket:read(login_failure)
@@ -713,7 +726,7 @@ active_socket:ready()
 assert(active_socket.host == "remote.example.net" and active_socket.port == 6736)
 local remote_auto = decode_last(active_socket, 0)
 assert(remote_auto.action == "account.login" and remote_auto.username == "LocalPilot"
-    and remote_auto.password == remote_password and remote_auto.character_name == character_name)
+    and remote_auto.password == remote_password and remote_auto.character_name == character_name and remote_auto.vo_character_id == 123)
 assert(api.GetAccount().state == "logging_in")
 active_socket:read(login_failure)
 local remote_offset = #table.concat(active_socket.sent)
@@ -879,7 +892,7 @@ assert(api.Status().state == "connected" and api.Status().pending == 0 and prefe
 preference_timer:fire()
 assert(api.Status().state == "connected")
 assert(api.Login("LocalPilot", "test password"))
-local another_login = wire('{"action":"account.login_result","ok":1,"player":{"id":7,"username":"LocalPilot"},"character":{"id":15,"player_id":7,"name":"Current Pilot"}}')
+local another_login = wire('{"action":"account.login_result","ok":1,"player":{"id":7,"username":"LocalPilot"},"character":{"id":15,"player_id":7,"name":"Current Pilot","vo_character_id":123}}')
 preference_socket:read(another_login)
 assert(api.GetRemoteSettings().state == "loading" and api.GetRemoteSettings().character_id == 15)
 preference_timer:fire()
