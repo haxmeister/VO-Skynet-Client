@@ -158,7 +158,7 @@ if transport_ok then
     local ok, result = pcall(function()
         local new_standings = dofile("Skynet/standings.lua")
         return dofile("Skynet/session.lua")(transport, function() return Timer() end, emit, settings,
-            new_standings, json.null, function() return gkmisc.GetGameTime() end)
+            new_standings, json.null, function() return gkmisc.GetGameTime() end, appearance.CopyFields)
     end)
     if ok then session = result else report_error("Session load failed: " .. tostring(result)) end
 else
@@ -345,7 +345,7 @@ local function login(username, password)
     if not name then return nil, vo_id end
     -- An explicit login also counts as an attempt on this connection.
     login_attempted = status.connection_id
-    return session.Login(username, password, name, vo_id)
+    return session.Login(username, password, name, vo_id, appearance.GetCharacter(vo_id))
 end
 
 maybe_auto_login = function()
@@ -361,7 +361,7 @@ maybe_auto_login = function()
     local username, password = settings.GetSavedCredentials()
     if not username then return end
     login_attempted = status.connection_id
-    local id, err = session.Login(username, password, name, vo_id)
+    local id, err = session.Login(username, password, name, vo_id, appearance.GetCharacter(vo_id))
     if not id then report_error("Automatic login failed: " .. tostring(err)) end
 end
 
@@ -754,7 +754,17 @@ if session then
         GetAutoConnect = session.GetAutoConnect, SetAutoConnect = set_auto_connect,
         Print = report, PrintError = report_error,
         GetCharacterAppearance = appearance.GetCharacter,
-        PrintCharacter = output.character,
+        GetFactionAppearance = appearance.GetFaction,
+        PrintCharacter = function(before, name, info, after)
+            -- Remote records contain a faction ID rather than a presentation
+            -- code. Use the native palette if no local color was supplied.
+            if type(info) == "table" and not info.faction_color then
+                local decorated = appearance.GetFaction(info.faction_id) or {}
+                decorated.guild_tag = info.guild_tag
+                info = decorated
+            end
+            output.character(before, name, info, after)
+        end,
     }
     -- declare is used by VO plugins to publish shared globals. Older
     -- versions of the game also allow a normal global assignment.

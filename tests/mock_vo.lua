@@ -1412,8 +1412,17 @@ reload()
 assert(api.Connect())
 standing_socket = sockets[#sockets]
 standing_socket:ready()
+start = #table.concat(standing_socket.sent)
 assert(api.Login("LocalPilot", "test password"))
-standing_socket:read(login_success)
+local login_with_appearance = decode_last(standing_socket, start)
+assert(login_with_appearance.faction_id == 3 and login_with_appearance.guild_tag == "ITO")
+assert(login_with_appearance.faction_color == nil and login_with_appearance.faction_name == nil)
+standing_socket:read(wire('{"action":"account.login_result","ok":1,"player":{"id":7,"username":"LocalPilot"},"character":{"id":9,"player_id":7,"name":"Current Pilot","vo_character_id":123,"faction_id":3,"guild_tag":"ITO"}}'))
+local login_identity = api.GetAccount().character
+assert(login_identity.faction_id == 3 and login_identity.guild_tag == "ITO")
+login_identity.guild_tag = "CHANGED"
+assert(api.GetAccount().character.guild_tag == "ITO")
+
 assert(messages[#messages] == orange .. white .. " Logged in as \127ABFF12[ITO] Current Pilot" .. white)
 standing_socket:read(preferences_reply("1", "1", "1"))
 standing_socket:read(standing_page(1, {
@@ -1438,6 +1447,11 @@ look.guild_tag = "CHANGED"
 assert(api.GetCharacterAppearance(10101).guild_tag == "TEST")
 assert(not api.GetCharacterAppearance("10101"))
 assert(api.GetCharacterAppearance(10102).guild_tag == "")
+api.PrintCharacter("", "Remote Pilot", {faction_id=1, guild_tag="ITO"}, ": ALLY")
+assert(messages[#messages] == orange .. white .. " \1271234AB[ITO] Remote Pilot" .. white .. ": ALLY" .. white)
+guilds[123] = nil
+assert(api.GetCharacterAppearance(123).guild_tag == "")
+guilds[123] = "ITO"
 assert(api.GetCharacterAppearance(555).faction_color == nil)
 command("test", "faction")
 assert(messages[#messages-4] == notice_line("Faction 1 (Itani): 1234AB"))

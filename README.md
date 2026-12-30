@@ -238,10 +238,11 @@ has a guild, the guild tag appears before the name, for example
 `[ITO] Other Pilot`. The rest of the chat line keeps its usual color.
 If VO cannot provide faction data, the name is white; if the guild
 tag is unavailable or empty, the brackets are omitted. This uses
-local VO data and does not require a server update. Run
+local VO data and does not require a server update for target display. Run
 `/skynet test faction` to check the three native faction colors and
-your current character's display. Website display will need the
-server to receive and store character faction and guild data.
+your current character's display. On each login, the plugin sends the
+current faction ID and guild tag, when known. A schema 22 server saves
+them for the website and remote displays; older servers ignore them.
 
 ### Server settings
 

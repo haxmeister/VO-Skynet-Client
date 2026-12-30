@@ -1,7 +1,7 @@
 -- One persistent transport. All timeouts belong to a particular
 -- connection or request; callbacks from old timers cannot affect new ones.
 -- The wire protocol has no request IDs yet.
-return function(Transport, make_timer, emit, settings, new_standings, json_null, read_clock)
+return function(Transport, make_timer, emit, settings, new_standings, json_null, read_clock, copy_appearance)
     local session = {}
     local active, stopped = nil, false
     local connection_id, request_id = 0, 0
@@ -32,8 +32,8 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
             state = attempt and attempt.account_state or "logged_out",
             connection_id = attempt and attempt.id or nil,
             player = player and {id = player.id, username = player.username} or nil,
-            character = character and {id = character.id, player_id = character.player_id,
-                name = character.name, vo_character_id = character.vo_character_id} or nil,
+            character = character and copy_appearance(character, {id = character.id, player_id = character.player_id,
+                name = character.name, vo_character_id = character.vo_character_id}) or nil,
         }
     end
 
@@ -336,8 +336,8 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
                 return false, "VO character ID missing or mismatched in login reply"
             end
             attempt.player = {id = player.id, username = player.username}
-            attempt.character = {id = character.id, player_id = character.player_id,
-                name = character.name, vo_character_id = character.vo_character_id}
+            attempt.character = copy_appearance(character, {id = character.id, player_id = character.player_id,
+                name = character.name, vo_character_id = character.vo_character_id})
             attempt.account_state = "logged_in"
         elseif success then
             attempt.account_state, attempt.player, attempt.character = "logged_out", nil, nil
@@ -612,7 +612,7 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
         return request_message(message, reply_action)
     end
 
-    function session.Login(username, password, character_name, vo_character_id)
+    function session.Login(username, password, character_name, vo_character_id, character_appearance)
         local attempt = active
         if not attempt or attempt.state ~= "connected" then return nil, "not connected" end
         if attempt.account_state ~= "logged_out" then
@@ -631,10 +631,10 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
         if not positive_id(vo_character_id) or vo_character_id > 999999999999999 then
             return nil, "Current game character unavailable"
         end
-        return request_message({
+        return request_message(copy_appearance(character_appearance, {
             action = "account.login", username = username, password = password,
             character_name = character_name, vo_character_id = vo_character_id,
-        }, "account.login_result", "login")
+        }), "account.login_result", "login")
     end
 
     function session.Logout()

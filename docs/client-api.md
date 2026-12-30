@@ -41,6 +41,7 @@ its functions; they do not take a self argument.
 | `SkynetClient.Print(message)` | Prints an orange label and white text |
 | `SkynetClient.PrintError(message)` | Prints an orange label and red text |
 | `SkynetClient.GetCharacterAppearance(vo_character_id)` | Fresh table with available native faction and guild data, or nil and an error for an invalid ID |
+| `SkynetClient.GetFactionAppearance(faction_id)` | Fresh table with native faction name and color when available |
 | `SkynetClient.PrintCharacter(before, name, appearance, after)` | Prints a faction-colored character name and optional guild tag, surrounded by white text |
 
 A successful Connect return does not mean the socket is connected
@@ -95,9 +96,11 @@ SkynetClient.PrintCharacter("Target: ", name, info, ": ALLY")
 Only the name and guild tag use the faction color. Other text is
 white and the Skynet prefix is orange. Unknown faction color uses
 white; no guild tag means no brackets. The formatter rejects invalid
-colors and control bytes in text. These fields currently come from
-the local game client; remote character metadata and website rendering
-will be added to the server separately.
+colors and control bytes in text. To display a remote account, roster,
+chat sender or observer identity, pass the server's record as the
+appearance argument; the formatter resolves its `faction_id` against
+VO's native palette. Server records contain optional faction ID and
+guild tag, not a raw color escape.
 
 ### Game account login
 
@@ -114,7 +117,11 @@ ID only means the request started. Account state is one of `logged_out`,
 `logging_in`, `logged_in`, or `logging_out`. A successful login includes
 `player = {id, username}` and `character = {id, player_id, name, vo_character_id}`.
 The first two IDs in the character are Skynet IDs; `vo_character_id`
-is the permanent VO ID supplied by the game. The core verifies that the
+is the permanent VO ID supplied by the game. A schema 22 server also
+includes optional `faction_id` and `guild_tag` in the character record.
+The client sends the current native values during login when available;
+an explicitly empty guild tag means no guild. Older servers may omit
+both fields. The core verifies that the
 reply confirms the requested VO ID before accepting the login. Previously retired records cannot log in until a Skynet administrator removes the old record. A removed character can log in again and receives a new Skynet ID. This
 does not prove VO character ownership.
 Player and character fields are absent when logged out. They remain

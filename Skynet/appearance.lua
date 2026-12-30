@@ -25,12 +25,30 @@ function appearance.GetCharacter(id)
     local ok, faction = pcall(function() return GetPlayerFaction(id) end)
     local info = ok and appearance.GetFaction(faction) or {}
     local got_guild, tag = pcall(function() return GetGuildTag(id) end)
-    -- Nil means unknown; an empty string means no guild when VO returns it.
+    -- For the current character, a successful nil tag means no guild.
+    -- For a remote player, nil may mean the information is not available.
+    if got_guild and tag == nil then
+        local own, own_id = pcall(function() return GetCharacterID() end)
+        if own and own_id == id then tag = "" end
+    end
     if got_guild and type(tag) == "string" and #tag <= 32
         and not string.find(tag, "[%z\1-\31\127%[%]]") then
         info.guild_tag = tag
     end
     return info
+end
+
+-- Sanitize the portable fields accepted from a server login or sent
+-- to the server. No arbitrary RGB strings travel on the wire.
+function appearance.CopyFields(from, into)
+    if type(from) ~= "table" then return into end
+    local faction, tag = from.faction_id, from.guild_tag
+    if faction == 1 or faction == 2 or faction == 3 then into.faction_id = faction end
+    if type(tag) == "string" and #tag <= 32
+        and not string.find(tag, "[%z\1-\31\127%[%]]") then
+        into.guild_tag = tag
+    end
+    return into
 end
 
 return appearance
