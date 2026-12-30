@@ -274,6 +274,8 @@ return function(Transport, make_timer, emit, settings)
                     return true, "legacy character unlinked"
                 elseif message.error == "VO character ID belongs to another Skynet account" then
                     return true, "VO character owned"
+                elseif message.error == "Character is retired" then
+                    return true, "character retired"
                 end
                 return true, "login rejected"
             end

@@ -99,6 +99,8 @@ local function emit(name, data)
             report_error("Ask a Skynet administrator to link your original character. Use /skynet account character.")
         elseif data.reason == "VO character owned" then
             report_error("This VO character ID belongs to another Skynet account. Contact an administrator.")
+        elseif data.reason == "character retired" then
+            report_error("This Skynet character is retired. Contact an administrator to restore it.")
         elseif data.reason == "logout rejected" then
             report_error("Account logout failed")
         elseif data.reason == "logout complete" then
