@@ -83,7 +83,7 @@ ID only means the request started. Account state is one of `logged_out`,
 `player = {id, username}` and `character = {id, player_id, name, vo_character_id}`.
 The first two IDs in the character are Skynet IDs; `vo_character_id`
 is the permanent VO ID supplied by the game. The core verifies that the
-reply confirms the requested VO ID before accepting the login. Retired characters cannot log in; the core reports a specific retirement error. This
+reply confirms the requested VO ID before accepting the login. Previously retired records cannot log in until a Skynet administrator removes the old record. A removed character can log in again and receives a new Skynet ID. This
 does not prove VO character ownership.
 Player and character fields are absent when logged out. They remain
 available during logout until the server confirms it. The core serializes
