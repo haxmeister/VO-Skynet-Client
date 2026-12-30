@@ -48,6 +48,7 @@ To test live communication, start the updated local SkyNet server
 | `/skynet ping` | Sends a public system ping on the open connection. |
 | `/skynet account` | Shows the current account status. |
 | `/skynet account character` | Shows the current VO character name and permanent ID. |
+| `/skynet test target` | Compares two local VO lookups for a targeted player. |
 | `/skynet account set <username> <password>` | Saves game credentials for the current server. |
 | `/skynet account clear` | Clears saved game credentials and turns off automatic login. |
 | `/skynet account auto [on/off]` | Shows or saves the automatic login preference. |
@@ -61,6 +62,19 @@ Wait for the Connected message before sending a ping. You can ping
 more than once without reconnecting. On a timeout, the client closes
 the connection and reports an error. It does not retry a failed connection on its own. Automatic login is
 a separate setting and is off by default.
+
+### Test a targeted player's character ID
+
+In VO, target another player and run `/skynet test target`. The probe
+compares `GetCharacterIDByName` with the ID found using `ForEachPlayer`.
+It checks that `GetPlayerName` agrees with the target name. No Skynet
+connection or login is needed, and nothing is sent or saved.
+
+Have the other player run `/skynet account character` and compare the
+ID with both IDs shown by your target probe. Repeat after a sector
+change and after the target logs out and back in. Agreement between
+the two local lookups alone does not prove that the ID is permanent.
+If the target is not ready yet, select the player and try again.
 
 ### Test game account login
 

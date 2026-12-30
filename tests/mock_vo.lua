@@ -5,6 +5,7 @@ local socket_api, sockets = dofile("tests/mock_tcp_socket.lua")()
 local messages = {}
 local saved, write_mode, writes = {}, nil, 0
 local game_connected, character, character_name = false, 0, nil
+local target_name, target_id, radar_players, radar_names = nil, nil, {}, {}
 local env
 local load, globals = restricted({
     print = function(message)
@@ -27,7 +28,17 @@ local load, globals = restricted({
     },
     IsConnected = function() return game_connected end,
     GetCharacterID = function() return character end,
-    GetPlayerName = function() return character_name end,
+    GetPlayerName = function(id)
+        if id == nil or id == character then return character_name end
+        return radar_names[id]
+    end,
+    GetTargetInfo = function() return target_name end,
+    GetCharacterIDByName = function(name)
+        if name == target_name then return target_id end
+    end,
+    ForEachPlayer = function(callback)
+        for _, id in ipairs(radar_players) do callback(id) end
+    end,
     RegisterUserCommand = function(name, callback)
         assert(type(callback) == "function" and not registered[name])
         registered[name] = callback
@@ -107,11 +118,63 @@ assert(messages[#messages] == orange .. red .. " Unknown command. Use /skynet he
 command("connect", "extra")
 assert(messages[#messages] == orange .. red .. " Usage: /skynet connect" .. white)
 command("test")
-assert(messages[#messages] == orange .. red .. " Usage: /skynet test json or /skynet test framing" .. white)
+assert(messages[#messages] == orange .. red .. " Usage: /skynet test [json | framing | target]" .. white)
 command("test", "unknown")
-assert(messages[#messages] == orange .. red .. " Usage: /skynet test json or /skynet test framing" .. white)
+assert(messages[#messages] == orange .. red .. " Usage: /skynet test [json | framing | target]" .. white)
 command("test", "json", "extra")
-assert(messages[#messages] == orange .. red .. " Usage: /skynet test json or /skynet test framing" .. white)
+assert(messages[#messages] == orange .. red .. " Usage: /skynet test [json | framing | target]" .. white)
+
+-- The target probe must be usable without a Skynet connection, and must
+-- never claim agreement for incomplete or conflicting VO lookups.
+command("test", "target")
+assert(messages[#messages]:find("Enter the game before testing a target", 1, true))
+game_connected, character, character_name = true, 123, "Local Pilot"
+command("test", "target")
+assert(messages[#messages]:find("Select another player", 1, true))
+target_name = "*NPC"
+command("test", "target")
+assert(messages[#messages]:find("NPC targets", 1, true))
+target_name = "Asteroid"
+command("test", "target")
+assert(messages[#messages]:find("NOT CONFIRMED", 1, true))
+target_name, target_id = "Other Pilot", 98765
+radar_players, radar_names = {98765, 123}, {[98765] = "Other Pilot"}
+command("test", "target")
+assert(messages[#messages - 4] == orange .. white .. " Target: Other Pilot" .. white)
+assert(messages[#messages - 3] == orange .. white .. " GetCharacterIDByName: 98765" .. white)
+assert(messages[#messages - 2] == orange .. white .. " GetPlayerName: Other Pilot" .. white)
+assert(messages[#messages - 1] == orange .. white .. " ForEachPlayer: 98765" .. white)
+assert(messages[#messages] == orange .. white .. " Target ID agreement: PASS" .. white)
+target_id = 56789
+command("test", "target")
+assert(messages[#messages]:find("NOT CONFIRMED", 1, true))
+target_id = 98765
+radar_players, radar_names[56789] = {98765, 56789}, "Other Pilot"
+command("test", "target")
+assert(messages[#messages - 1]:find("ambiguous target name", 1, true))
+assert(messages[#messages]:find("NOT CONFIRMED", 1, true))
+radar_players = {98765}
+local original_lookup = env.GetCharacterIDByName
+env.GetCharacterIDByName = nil
+command("test", "target")
+assert(messages[#messages]:find("NOT CONFIRMED", 1, true))
+env.GetCharacterIDByName = original_lookup
+local original_radar = env.ForEachPlayer
+env.ForEachPlayer = nil
+command("test", "target")
+assert(messages[#messages - 1]:find("ForEachPlayer: unavailable", 1, true))
+assert(messages[#messages]:find("NOT CONFIRMED", 1, true))
+env.ForEachPlayer = function(callback)
+    original_radar(callback)
+    target_name = "Different Pilot"
+end
+command("test", "target")
+assert(messages[#messages]:find("Target changed or became unavailable", 1, true))
+env.ForEachPlayer = original_radar
+target_name, target_id, radar_players, radar_names = nil, nil, {}, {}
+game_connected, character, character_name = false, 0, nil
+assert(#sockets == 0 and #timers == 0 and writes == 0 and #events == 1)
+print("Local target ID probe, missing and conflicting lookups, and no side effects: PASS")
 command("STATUS")
 assert(messages[#messages] == orange .. white
     .. " disconnected (127.0.0.1:6736), pending requests: 0" .. white)

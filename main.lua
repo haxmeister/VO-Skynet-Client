@@ -215,6 +215,74 @@ local function current_character()
     return name, id
 end
 
+-- Local experiment: compare two VO lookups before relying on a target ID
+-- for standings. This does not use the Skynet connection or store data.
+local function run_target_probe()
+    if not already_in_game() then
+        report_error("Enter the game before testing a target")
+        return
+    end
+    local ok, name = pcall(function() return GetTargetInfo() end)
+    if not ok then report_error("GetTargetInfo unavailable"); return end
+    if type(name) ~= "string" or name == "" then
+        report_error("Select another player as your target")
+        return
+    end
+    if string.sub(name, 1, 1) == "*" then
+        report_error("NPC targets are not player characters")
+        return
+    end
+    local function valid_id(id)
+        return type(id) == "number" and id >= 1 and id <= 999999999999999
+            and id == math.floor(id)
+    end
+    local lookup_ok, lookup_id = pcall(function() return GetCharacterIDByName(name) end)
+    local name_ok, lookup_name
+    if lookup_ok and valid_id(lookup_id) then
+        name_ok, lookup_name = pcall(function() return GetPlayerName(lookup_id) end)
+    end
+    local radar_id, ambiguous
+    local radar_ok = pcall(function()
+        ForEachPlayer(function(id)
+            if valid_id(id) and GetPlayerName(id) == name then
+                if radar_id and radar_id ~= id then ambiguous = true end
+                radar_id = id
+            end
+        end)
+    end)
+    local still_ok, still_name = pcall(function() return GetTargetInfo() end)
+    if not still_ok or still_name ~= name then
+        report_error("Target changed or became unavailable; try again")
+        return
+    end
+    report("Target: " .. name)
+    if lookup_ok and valid_id(lookup_id) then
+        report("GetCharacterIDByName: " .. string.format("%.0f", lookup_id))
+        if name_ok and lookup_name == name then
+            report("GetPlayerName: " .. lookup_name)
+        else
+            report_error("GetPlayerName: target name not confirmed")
+        end
+    else
+        report_error("GetCharacterIDByName: no valid ID")
+    end
+    if not radar_ok then
+        report_error("ForEachPlayer: unavailable")
+    elseif ambiguous then
+        report_error("ForEachPlayer: ambiguous target name")
+    elseif radar_id then
+        report("ForEachPlayer: " .. string.format("%.0f", radar_id))
+    else
+        report_error("ForEachPlayer: target not found")
+    end
+    if lookup_ok and name_ok and lookup_name == name and radar_ok
+        and not ambiguous and radar_id == lookup_id then
+        report("Target ID agreement: PASS")
+    else
+        report_error("Target ID agreement: NOT CONFIRMED")
+    end
+end
+
 local function login(username, password)
     local status = session.Status()
     if status.state ~= "connected" then return nil, "not connected" end
@@ -415,6 +483,7 @@ local function help()
     report("/skynet settings refresh - Refresh plugin settings from the server")
     report("/skynet test json - Test the JSON codec")
     report("/skynet test framing - Test message framing")
+    report("/skynet test target - Compare the current target's VO character IDs")
     report("/skynet help - Show this list")
 end
 
@@ -422,7 +491,7 @@ local commands = {
     connect = connect, disconnect = disconnect, status = status_command,
     ping = ping, help = help,
 }
-local tests = {json = run_probe, framing = run_frame_probe}
+local tests = {json = run_probe, framing = run_frame_probe, target = run_target_probe}
 
 -- VO calls command handlers with the command name and a table of words.
 -- Keep the command name separate from its subcommands and arguments.
@@ -447,7 +516,7 @@ RegisterUserCommand("skynet", function(_, args)
     if name == "test" then
         local test = args[2] and tests[string.lower(args[2])]
         if not test or args[3] ~= nil then
-            report_error("Usage: /skynet test json or /skynet test framing")
+            report_error("Usage: /skynet test [json | framing | target]")
             return
         end
         test()
