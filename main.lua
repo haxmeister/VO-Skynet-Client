@@ -332,6 +332,17 @@ local function run_faction_probe()
     local info = appearance.GetCharacter(id)
     report("Current character faction: " .. tostring(info.faction_id or "unknown"))
     report_character("Current character: ", name, id)
+    if session then
+        local account = session.GetAccount()
+        if account.state == "logged_in" and account.character.vo_character_id == id then
+            local stored = account.character
+            report("Skynet saved faction: " .. tostring(stored.faction_id or "unknown"))
+            report("Skynet saved guild: " .. (stored.guild_tag == nil and "unknown"
+                or stored.guild_tag == "" and "(none)" or stored.guild_tag))
+        else
+            report("Skynet appearance: log in first")
+        end
+    end
 end
 
 local function login(username, password)

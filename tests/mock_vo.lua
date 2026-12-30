@@ -1454,11 +1454,13 @@ assert(api.GetCharacterAppearance(123).guild_tag == "")
 guilds[123] = "ITO"
 assert(api.GetCharacterAppearance(555).faction_color == nil)
 command("test", "faction")
-assert(messages[#messages-4] == notice_line("Faction 1 (Itani): 1234AB"))
-assert(messages[#messages-3] == notice_line("Faction 2 (Serco): AB3412"))
-assert(messages[#messages-2] == notice_line("Faction 3 (UIT): ABFF12"))
-assert(messages[#messages-1] == notice_line("Current character faction: 3"))
-assert(messages[#messages] == orange .. white .. " Current character: \127ABFF12[ITO] Current Pilot" .. white)
+assert(messages[#messages-6] == notice_line("Faction 1 (Itani): 1234AB"))
+assert(messages[#messages-5] == notice_line("Faction 2 (Serco): AB3412"))
+assert(messages[#messages-4] == notice_line("Faction 3 (UIT): ABFF12"))
+assert(messages[#messages-3] == notice_line("Current character faction: 3"))
+assert(messages[#messages-2] == orange .. white .. " Current character: \127ABFF12[ITO] Current Pilot" .. white)
+assert(messages[#messages-1] == notice_line("Skynet saved faction: 3"))
+assert(messages[#messages] == notice_line("Skynet saved guild: ITO"))
 assert(#table.concat(standing_socket.sent) == start)
 
 -- Unknown and malformed native values never break output. Arbitrary
@@ -1482,3 +1484,19 @@ look = api.GetCharacterAppearance(10101)
 assert(look.guild_tag == nil and look.faction_id == nil)
 env.ProcessEvent("UNLOAD_INTERFACE", {})
 print("Native faction colors and guild tags, API copies and safe white fallback: PASS")
+
+-- Local-player faction and guild can be available before ID-indexed
+-- player info is ready. Prefer VO's own no-argument lookup for login.
+env.GetPlayerFaction = function(id) if id == nil then return 3 end end
+env.GetGuildTag = function(id) if id == nil then return "ITO" end end
+reload()
+assert(api.Connect())
+standing_socket = sockets[#sockets]
+standing_socket:ready()
+start = #table.concat(standing_socket.sent)
+assert(api.Login("LocalPilot", "test password"))
+local self_login = decode_last(standing_socket, start)
+assert(self_login.faction_id == 3 and self_login.guild_tag == "ITO")
+assert(api.GetCharacterAppearance(10101).faction_id == nil)
+env.ProcessEvent("UNLOAD_INTERFACE", {})
+print("Local appearance does not depend on the radar list: PASS")

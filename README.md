@@ -240,7 +240,8 @@ If VO cannot provide faction data, the name is white; if the guild
 tag is unavailable or empty, the brackets are omitted. This uses
 local VO data and does not require a server update for target display. Run
 `/skynet test faction` to check the three native faction colors and
-your current character's display. On each login, the plugin sends the
+your current character's display, plus the faction and guild confirmed
+by the server on login. On each login, the plugin sends the
 current faction ID and guild tag, when known. A schema 22 server saves
 them for the website and remote displays; older servers ignore them.
 
