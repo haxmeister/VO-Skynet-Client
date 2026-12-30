@@ -62,7 +62,7 @@ return function(session, resolve_target, report, make_timer)
             and last.alliance == scope.alliance_id and last.signature == signature
         last = {id = id, name = name, connection = scope.connection_id,
             character = scope.character_id, alliance = scope.alliance_id, signature = signature}
-        if message and not duplicate then report(name .. ": " .. message) end
+        if message and not duplicate then report(name, id, message) end
     end
 
     schedule = function(delay, retry)

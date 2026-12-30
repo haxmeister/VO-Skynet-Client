@@ -37,7 +37,8 @@ compatible. See the [server API reference](https://github.com/haxmeister/VO-Skyn
   in-memory ID-keyed standings cache and applies revisioned changes.
 - `Skynet/target_notice.lua` uses the local standings cache and character
   settings to show compact target notices, without any network requests.
-- `Skynet/output.lua` formats normal and error messages for VO's chat.
+- `Skynet/appearance.lua` reads native faction colors and guild tags.
+- `Skynet/output.lua` formats normal, character and error messages for VO's chat.
 
 The transport uses a one MiB TCP output queue limit. It does not retry
 writes; a successful send means the data was accepted by TCP, not that

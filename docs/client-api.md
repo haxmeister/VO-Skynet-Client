@@ -40,6 +40,8 @@ its functions; they do not take a self argument.
 | `SkynetClient.Request(message, reply_action)` | A local request ID, or nil and an error if rejected |
 | `SkynetClient.Print(message)` | Prints an orange label and white text |
 | `SkynetClient.PrintError(message)` | Prints an orange label and red text |
+| `SkynetClient.GetCharacterAppearance(vo_character_id)` | Fresh table with available native faction and guild data, or nil and an error for an invalid ID |
+| `SkynetClient.PrintCharacter(before, name, appearance, after)` | Prints a faction-colored character name and optional guild tag, surrounded by white text |
 
 A successful Connect return does not mean the socket is connected
 yet. Wait for the connected state. Both connecting and connected
@@ -69,6 +71,33 @@ disconnect is respected until a new game session or an explicit
 connection request. Disabling automatic connection does not disconnect.
 If the stored endpoint cannot be read or validated, the core skips
 automatic connection even if the preference is on.
+
+### Displaying character names
+
+`GetCharacterAppearance(vo_character_id)` obtains the following
+optional fields from VO, without making a Skynet request:
+
+- `faction_id`: numeric native faction ID.
+- `faction_name`: native faction name, when available.
+- `faction_color`: six uppercase hex digits, without a color escape
+  or a CSS hash prefix (for example `1234AB`).
+- `guild_tag`: native guild abbreviation. An empty string means no
+  guild; a missing field means VO could not supply the tag.
+
+For a confirmed player target, an interface plugin can pass these
+fields to its own UI, or use the chat formatter:
+
+```lua
+local info = SkynetClient.GetCharacterAppearance(vo_id)
+SkynetClient.PrintCharacter("Target: ", name, info, ": ALLY")
+```
+
+Only the name and guild tag use the faction color. Other text is
+white and the Skynet prefix is orange. Unknown faction color uses
+white; no guild tag means no brackets. The formatter rejects invalid
+colors and control bytes in text. These fields currently come from
+the local game client; remote character metadata and website rendering
+will be added to the server separately.
 
 ### Game account login
 

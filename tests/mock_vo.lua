@@ -120,11 +120,11 @@ assert(messages[#messages] == orange .. red .. " Unknown command. Use /skynet he
 command("connect", "extra")
 assert(messages[#messages] == orange .. red .. " Usage: /skynet connect" .. white)
 command("test")
-assert(messages[#messages] == orange .. red .. " Usage: /skynet test [json | framing | target]" .. white)
+assert(messages[#messages] == orange .. red .. " Usage: /skynet test [json | framing | target | faction]" .. white)
 command("test", "unknown")
-assert(messages[#messages] == orange .. red .. " Usage: /skynet test [json | framing | target]" .. white)
+assert(messages[#messages] == orange .. red .. " Usage: /skynet test [json | framing | target | faction]" .. white)
 command("test", "json", "extra")
-assert(messages[#messages] == orange .. red .. " Usage: /skynet test [json | framing | target]" .. white)
+assert(messages[#messages] == orange .. red .. " Usage: /skynet test [json | framing | target | faction]" .. white)
 
 -- The target probe must be usable without a Skynet connection, and must
 -- never claim agreement for incomplete or conflicting VO lookups.
@@ -1396,3 +1396,75 @@ assert(#messages == count)
 standing_socket:read(logout_success)
 env.ProcessEvent("UNLOAD_INTERFACE", {})
 print("Target notices cancel on permission refresh, sector change and logout: PASS")
+
+-- A separate live appearance path uses the native faction and guild data
+-- for every target. The mock colors are test values, not a VO palette.
+env.FactionName = {[1]="Itani", [2]="Serco", [3]="UIT"}
+env.FactionColor_RGB = {[1]="mock-blue", [2]="mock-red", [3]="mock-yellow"}
+env.rgbtohex = function(value)
+    return ({["mock-blue"]="\1271234ab", ["mock-red"]="\127ab3412", ["mock-yellow"]="\127abff12"})[value]
+end
+local factions = {[123]=3, [10101]=1, [10102]=2}
+local guilds = {[123]="ITO", [10101]="TEST", [10102]=""}
+env.GetPlayerFaction = function(id) return factions[id] end
+env.GetGuildTag = function(id) return guilds[id] end
+reload()
+assert(api.Connect())
+standing_socket = sockets[#sockets]
+standing_socket:ready()
+assert(api.Login("LocalPilot", "test password"))
+standing_socket:read(login_success)
+assert(messages[#messages] == orange .. white .. " Logged in as \127ABFF12[ITO] Current Pilot" .. white)
+standing_socket:read(preferences_reply("1", "1", "1"))
+standing_socket:read(standing_page(1, {
+    row(10101, "Other Pilot", "kos"),
+    row(10102, "Other Ally", "ally"),
+}))
+count, start = #messages, #table.concat(standing_socket.sent)
+select_target("Other Pilot", 10101)
+fire_notice()
+assert(#messages == count + 1)
+assert(messages[#messages] == orange .. white .. " \1271234AB[TEST] Other Pilot" .. white .. ": KOS" .. white)
+command("standing", "target")
+assert(messages[#messages-1] == orange .. white .. " Target: \1271234AB[TEST] Other Pilot" .. white)
+assert(messages[#messages] == notice_line("Standing: KOS"))
+select_target("Other Ally", 10102)
+fire_notice()
+assert(messages[#messages] == orange .. white .. " \127AB3412Other Ally" .. white .. ": ALLY" .. white)
+assert(#table.concat(standing_socket.sent) == start)
+local look = api.GetCharacterAppearance(10101)
+assert(look.faction_id == 1 and look.faction_name == "Itani" and look.faction_color == "1234AB" and look.guild_tag == "TEST")
+look.guild_tag = "CHANGED"
+assert(api.GetCharacterAppearance(10101).guild_tag == "TEST")
+assert(not api.GetCharacterAppearance("10101"))
+assert(api.GetCharacterAppearance(10102).guild_tag == "")
+assert(api.GetCharacterAppearance(555).faction_color == nil)
+command("test", "faction")
+assert(messages[#messages-4] == notice_line("Faction 1 (Itani): 1234AB"))
+assert(messages[#messages-3] == notice_line("Faction 2 (Serco): AB3412"))
+assert(messages[#messages-2] == notice_line("Faction 3 (UIT): ABFF12"))
+assert(messages[#messages-1] == notice_line("Current character faction: 3"))
+assert(messages[#messages] == orange .. white .. " Current character: \127ABFF12[ITO] Current Pilot" .. white)
+assert(#table.concat(standing_socket.sent) == start)
+
+-- Unknown and malformed native values never break output. Arbitrary
+-- color escapes or controls in untrusted names/tags/suffixes are inert.
+env.rgbtohex = function() return "\127123456\127FF0000" end
+guilds[10101] = "BAD\127FF0000"
+look = api.GetCharacterAppearance(10101)
+assert(look.faction_color == nil and look.guild_tag == nil)
+api.PrintCharacter("Target: ", "Pilot\nName\127FF0000", look, ": KOS\r")
+assert(messages[#messages] == notice_line("Target: Pilot Name FF0000: KOS "))
+api.PrintCharacter("", "Pilot", {faction_color="ZZZZZZ", guild_tag="[BAD]"}, ": ALLY")
+assert(messages[#messages] == notice_line("Pilot: ALLY"))
+env.GetPlayerFaction = function() error("unavailable") end
+guilds[10101] = "TAG"
+look = api.GetCharacterAppearance(10101)
+assert(look.faction_color == nil and look.guild_tag == "TAG")
+api.PrintCharacter("", "Pilot", look, ": KOS")
+assert(messages[#messages] == notice_line("[TAG] Pilot: KOS"))
+env.GetGuildTag = function() error("unavailable") end
+look = api.GetCharacterAppearance(10101)
+assert(look.guild_tag == nil and look.faction_id == nil)
+env.ProcessEvent("UNLOAD_INTERFACE", {})
+print("Native faction colors and guild tags, API copies and safe white fallback: PASS")

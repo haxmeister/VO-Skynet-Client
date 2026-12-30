@@ -49,6 +49,7 @@ To test live communication, start the updated local SkyNet server
 | `/skynet account` | Shows the current account status. |
 | `/skynet account character` | Shows the current VO character name and permanent ID. |
 | `/skynet test target` | Compares two local VO lookups for a targeted player. |
+| `/skynet test faction` | Shows the native player faction colors and current character guild tag. |
 | `/skynet account set <username> <password>` | Saves game credentials for the current server. |
 | `/skynet account clear` | Clears saved game credentials and turns off automatic login. |
 | `/skynet account auto [on/off]` | Shows or saves the automatic login preference. |
@@ -231,6 +232,16 @@ or cache updates, not displayed as a continuous countdown. The manual
 `/skynet standing target` command still works with notices disabled.
 Neither display includes the numeric VO ID; the diagnostic commands
 can still show IDs when needed.
+
+Character names use the game's own faction color. If the character
+has a guild, the guild tag appears before the name, for example
+`[ITO] Other Pilot`. The rest of the chat line keeps its usual color.
+If VO cannot provide faction data, the name is white; if the guild
+tag is unavailable or empty, the brackets are omitted. This uses
+local VO data and does not require a server update. Run
+`/skynet test faction` to check the three native faction colors and
+your current character's display. Website display will need the
+server to receive and store character faction and guild data.
 
 ### Server settings
 

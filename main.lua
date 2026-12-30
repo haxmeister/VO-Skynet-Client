@@ -21,6 +21,10 @@ end)
 
 local output = dofile("Skynet/output.lua")(print)
 local report, report_error = output.info, output.error
+local appearance = dofile("Skynet/appearance.lua")
+local function report_character(before, name, vo_id, after)
+    output.character(before, name, appearance.GetCharacter(vo_id), after)
+end
 local function report_probe(message)
     if string.match(message, "^FAIL ") or string.match(message, "^WARN ")
         or string.match(message, "[1-9]%d* failed")
@@ -110,7 +114,7 @@ local function emit(name, data)
         elseif data.state == "logging_out" then
             report("Logging out of Skynet")
         elseif data.state == "logged_in" and not data.reason then
-            report("Logged in as " .. data.character.name)
+            report_character("Logged in as ", data.character.name, data.character.vo_character_id)
         end
     elseif name == "SKYNET_CLIENT_REMOTE_SETTINGS" and data.state == "error" then
         report_error("Settings refresh failed: " .. tostring(data.reason))
@@ -315,6 +319,21 @@ local function run_target_probe()
     inspect_target(true)
 end
 
+-- Capture the actual three player-nation colors for the future web
+-- palette. This explicit diagnostic is never printed during gameplay.
+local function run_faction_probe()
+    for id = 1, 3 do
+        local info = appearance.GetFaction(id)
+        report("Faction " .. id .. " (" .. (info.faction_name or "unknown") .. "): "
+            .. (info.faction_color or "unavailable"))
+    end
+    local name, id = current_character()
+    if not name then report_error(id); return end
+    local info = appearance.GetCharacter(id)
+    report("Current character faction: " .. tostring(info.faction_id or "unknown"))
+    report_character("Current character: ", name, id)
+end
+
 local function login(username, password)
     local status = session.Status()
     if status.state ~= "connected" then return nil, "not connected" end
@@ -375,7 +394,8 @@ local function account_command(args)
     if action == "status" and not args[3] then
         local account = session.GetAccount()
         if account.state == "logged_in" then
-            report("Account: " .. account.player.username .. " (" .. account.character.name .. ")")
+            report_character("Account: " .. account.player.username .. " (", account.character.name,
+                account.character.vo_character_id, ")")
         elseif account.state == "logging_in" then
             report("Account: Logging in")
         elseif account.state == "logging_out" then
@@ -389,7 +409,7 @@ local function account_command(args)
     if action == "character" and not args[3] then
         local name, vo_id = current_character()
         if not name then report_error(vo_id); return end
-        report("Current VO character: " .. name .. " (VO ID " .. string.format("%.0f", vo_id) .. ")")
+        report_character("Current VO character: ", name, vo_id, " (VO ID " .. string.format("%.0f", vo_id) .. ")")
         return
     end
     local id, err
@@ -459,7 +479,7 @@ local function read_target_standing()
     if not name then return end
     local entry, err = session.GetStanding(id)
     if err then report_error(err); return end
-    report("Target: " .. name)
+    report_character("Target: ", name, id)
     if not entry then report("Standing: unknown"); return end
     if entry.effective_standing then
         report("Standing: " .. string.upper(entry.effective_standing))
@@ -611,6 +631,7 @@ local function help()
     report("/skynet test json - Test the JSON codec")
     report("/skynet test framing - Test message framing")
     report("/skynet test target - Compare the current target's VO character IDs")
+    report("/skynet test faction - Check native faction colors and guild tag")
     report("/skynet help - Show this list")
 end
 
@@ -618,7 +639,8 @@ local commands = {
     connect = connect, disconnect = disconnect, status = status_command,
     ping = ping, help = help,
 }
-local tests = {json = run_probe, framing = run_frame_probe, target = run_target_probe}
+local tests = {json = run_probe, framing = run_frame_probe, target = run_target_probe,
+    faction = run_faction_probe}
 
 -- VO calls command handlers with the command name and a table of words.
 -- Keep the command name separate from its subcommands and arguments.
@@ -651,7 +673,7 @@ RegisterUserCommand("skynet", function(_, args)
     if name == "test" then
         local test = args[2] and tests[string.lower(args[2])]
         if not test or args[3] ~= nil then
-            report_error("Usage: /skynet test [json | framing | target]")
+            report_error("Usage: /skynet test [json | framing | target | faction]")
             return
         end
         test()
@@ -675,7 +697,8 @@ if session then
             if not id then return nil end
             local ok, self_id = pcall(function() return GetCharacterID() end)
             if ok and id ~= self_id then return name, id end
-        end, report, function() return Timer() end)
+        end, function(name, id, message) report_character("", name, id, ": " .. message) end,
+            function() return Timer() end)
     end)
     if ok_notice then target_notice = result
     else report_error("Target notifications unavailable: " .. tostring(result)) end
@@ -730,6 +753,8 @@ if session then
         ResetServer = session.ResetServer,
         GetAutoConnect = session.GetAutoConnect, SetAutoConnect = set_auto_connect,
         Print = report, PrintError = report_error,
+        GetCharacterAppearance = appearance.GetCharacter,
+        PrintCharacter = output.character,
     }
     -- declare is used by VO plugins to publish shared globals. Older
     -- versions of the game also allow a normal global assignment.
