@@ -220,9 +220,23 @@ connection-close policy. Update the server before using this version
 of the plugin. The generic Request API does not send settings reads
 or writes; settings changes belong on the website.
 
-These initial display preferences are available through the API and
-slash command. Automatic target notices honor `show_target_standing`.
-Automatic chat displays are not implemented yet.
+These display preferences control automatic output to the game's
+chat window. Public and alliance messages honor `show_public_chat`
+and `show_alliance_chat` independently. Automatic target notices
+honor `show_target_standing`. Connection notices, errors and command
+responses are not suppressed by these preferences.
+
+Incoming `chat.message` events still reach listeners through
+`SKYNET_CLIENT_MESSAGE` when chat display is off, including while
+settings are loading or unavailable. The core prints automatic chat
+only when the current login's settings are ready and the corresponding
+channel is enabled. It does not buffer or replay hidden messages.
+Sender guild tags and faction colors use the same display helpers as
+other character names.
+
+A UI plugin can display received chat in its own panel regardless of
+the native chat settings. Standings cache updates and VO target events
+also remain available when automatic target notices are off.
 
 ### Alliance standings and warranties
 

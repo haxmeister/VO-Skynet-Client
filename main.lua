@@ -25,6 +25,16 @@ local appearance = dofile("Skynet/appearance.lua")
 local function report_character(before, name, vo_id, after)
     output.character(before, name, appearance.GetCharacter(vo_id), after)
 end
+local function report_remote_character(before, name, info, after)
+    -- Remote records contain a faction ID rather than a presentation
+    -- code. Use the native palette if no local color was supplied.
+    if type(info) == "table" and not info.faction_color then
+        local decorated = appearance.GetFaction(info.faction_id) or {}
+        decorated.guild_tag = info.guild_tag
+        info = decorated
+    end
+    output.character(before, name, info, after)
+end
 local function report_probe(message)
     if string.match(message, "^FAIL ") or string.match(message, "^WARN ")
         or string.match(message, "[1-9]%d* failed")
@@ -85,6 +95,31 @@ if account_warning then report_error(account_warning) end
 local session, maybe_auto_login, target_notice
 local login_attempted
 local in_game, auto_attempted, unloading, initialized = false, false, false, false
+
+-- These preferences control the native chat window, not delivery to UI
+-- plugins. Wait for the current login's settings rather than guessing
+-- or displaying messages with an old character's preferences.
+local function display_chat(data)
+    if not session then return end
+    local remote = session.GetRemoteSettings()
+    if remote.state ~= "ready" or remote.connection_id ~= data.connection_id then return end
+    local message = data.message
+    if type(message) ~= "table" or type(message.sender) ~= "table"
+        or type(message.sender.name) ~= "string" or message.sender.name == ""
+        or type(message.text) ~= "string" or message.text == "" then return end
+    local label
+    if message.channel == "public" and remote.account.show_public_chat then
+        label = "[Public] "
+    elseif message.channel == "alliance" and remote.account.show_alliance_chat then
+        label = "[Alliance] "
+    else
+        return
+    end
+    -- Use only validated portable fields, not an arbitrary wire color.
+    local info = appearance.CopyFields(message.sender, {})
+    report_remote_character(label, message.sender.name, info, ": " .. message.text)
+end
+
 local function emit(name, data)
     if name == "SKYNET_CLIENT_STATE" then
         if data.state == "connecting" then
@@ -140,6 +175,10 @@ local function emit(name, data)
         else
             report_error("Ping failed: " .. tostring(data.reason))
         end
+    end
+    if name == "SKYNET_CLIENT_MESSAGE" and data.action == "chat.message" then
+        -- A display failure must not prevent the event from reaching UI plugins.
+        pcall(display_chat, data)
     end
     if target_notice and ((name == "SKYNET_CLIENT_STATE" and data.state == "disconnected")
         or (name == "SKYNET_CLIENT_ACCOUNT" and (data.state == "logging_out" or data.state == "logged_out"))) then
@@ -766,16 +805,7 @@ if session then
         Print = report, PrintError = report_error,
         GetCharacterAppearance = appearance.GetCharacter,
         GetFactionAppearance = appearance.GetFaction,
-        PrintCharacter = function(before, name, info, after)
-            -- Remote records contain a faction ID rather than a presentation
-            -- code. Use the native palette if no local color was supplied.
-            if type(info) == "table" and not info.faction_color then
-                local decorated = appearance.GetFaction(info.faction_id) or {}
-                decorated.guild_tag = info.guild_tag
-                info = decorated
-            end
-            output.character(before, name, info, after)
-        end,
+        PrintCharacter = report_remote_character,
     }
     -- declare is used by VO plugins to publish shared globals. Older
     -- versions of the game also allow a normal global assignment.

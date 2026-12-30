@@ -1500,3 +1500,71 @@ assert(self_login.faction_id == 3 and self_login.guild_tag == "ITO")
 assert(api.GetCharacterAppearance(10101).faction_id == nil)
 env.ProcessEvent("UNLOAD_INTERFACE", {})
 print("Local appearance does not depend on the radar list: PASS")
+
+-- Incoming chat display preferences never suppress the MESSAGE event.
+-- Test both channels, settings refresh, disabled output and safe names.
+env.rgbtohex = function(value)
+    return ({["mock-blue"]="\1271234ab", ["mock-red"]="\127ab3412", ["mock-yellow"]="\127abff12"})[value]
+end
+reload()
+assert(api.Connect())
+local chat_socket = sockets[#sockets]
+chat_socket:ready()
+assert(api.Login("LocalPilot", "test password"))
+chat_socket:read(login_success)
+local received_chat = {}
+env.RegisterEvent({SKYNET_CLIENT_MESSAGE = function(_, _, data)
+    if data.action == "chat.message" then received_chat[#received_chat+1] = data.message end
+end}, "SKYNET_CLIENT_MESSAGE")
+local function receive_chat(channel, expected)
+    local lines, delivered = #messages, #received_chat
+    chat_socket:read(wire('{"action":"chat.message","channel":"' .. channel
+        .. '","text":"Hello!","sender":{"id":42,"name":"Remote Pilot","faction_id":1,"guild_tag":"ITO","faction_color":"FF0000"}}'))
+    assert(#received_chat == delivered + 1)
+    assert(received_chat[#received_chat].channel == channel and received_chat[#received_chat].text == "Hello!")
+    if expected then
+        assert(#messages == lines + 1 and messages[#messages] == expected)
+    else
+        assert(#messages == lines)
+    end
+end
+local public_chat_line = orange .. white .. " [Public] \1271234AB[ITO] Remote Pilot" .. white .. ": Hello!" .. white
+local alliance_chat_line = orange .. white .. " [Alliance] \1271234AB[ITO] Remote Pilot" .. white .. ": Hello!" .. white
+receive_chat("public") -- preferences loading
+receive_chat("alliance")
+chat_socket:read(preferences_reply("1", "0", "1"))
+deny_standings(chat_socket)
+receive_chat("public", public_chat_line)
+receive_chat("alliance")
+receive_chat("unknown")
+chat_socket:read(invalid_account)
+receive_chat("public") -- old permissions are no longer current
+chat_socket:read(preferences_reply("0", "1", "1"))
+receive_chat("public")
+receive_chat("alliance", alliance_chat_line)
+chat_socket:read(invalid_account)
+chat_socket:read(preferences_reply("0", "0", "1"))
+receive_chat("public")
+receive_chat("alliance")
+chat_socket:read(invalid_account)
+chat_socket:read(preferences_reply("1", "1", "1"))
+receive_chat("public", public_chat_line)
+receive_chat("alliance", alliance_chat_line)
+local previous_lines, previous_delivered = #messages, #received_chat
+chat_socket:read(wire('{"action":"chat.message","channel":"public","text":"A\\nB\\u007fFF0000","sender":{"id":43,"name":"Unknown","guild_tag":"[BAD]"}}'))
+assert(#received_chat == previous_delivered + 1 and #messages == previous_lines + 1)
+assert(messages[#messages] == notice_line("[Public] Unknown: A B FF0000"))
+previous_lines, previous_delivered = #messages, #received_chat
+chat_socket:read(wire('{"action":"chat.message","channel":"public","text":"Missing sender"}'))
+assert(#received_chat == previous_delivered + 1 and #messages == previous_lines)
+chat_socket:read(invalid_account)
+chat_socket:read(wire('{"action":"settings.get_result","ok":0,"error":"test"}'))
+assert(api.GetRemoteSettings().state == "error")
+receive_chat("public")
+receive_chat("alliance")
+assert(api.Logout())
+receive_chat("public")
+chat_socket:read(logout_success)
+receive_chat("alliance")
+env.ProcessEvent("UNLOAD_INTERFACE", {})
+print("Public and alliance chat display is independent of event delivery: PASS")

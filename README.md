@@ -184,11 +184,12 @@ the current login. It is cleared on logout or disconnect.
 
 The initial preferences are public and alliance chat display (account
 wide), and target-standing display (per character). The core makes
-these values available for interface plugins. Automatic target-standing
-notices use the character preference; automatic chat displays are not
-implemented yet. An explicit command still
-works if its automatic display preference is off. No UI toolkit is
-required. Settings are changed on the website.
+these values available for interface plugins. Automatic displays use
+these preferences only for the game's chat window. Chat messages still
+reach interface plugins through the MESSAGE event when their native
+chat display is off. An explicit command still works if its automatic
+display preference is off. No UI toolkit is required. Settings are
+changed on the website.
 
 ### Alliance standings and warranties
 
