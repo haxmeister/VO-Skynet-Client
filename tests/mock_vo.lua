@@ -81,8 +81,12 @@ assert(events[1].name == "SKYNET_CLIENT_READY")
 env.dofile = function(path)
     error("plugin-relative dofile outside initialization: " .. path)
 end
-assert(registered.skynet)
-for name in pairs(registered) do assert(name == "skynet", "unexpected command: " .. name) end
+assert(registered.skynet and registered.skynet_public and registered.skynet_alliance)
+assert(registered["\127e6bb63Public:"] and registered["\12737c8abAlliance:"])
+for name in pairs(registered) do
+    assert(name == "skynet" or name == "skynet_public" or name == "skynet_alliance"
+        or name == "\127e6bb63Public:" or name == "\12737c8abAlliance:", "unexpected command: " .. name)
+end
 local function command(...)
     registered.skynet("skynet", {...})
 end
@@ -99,6 +103,10 @@ assert(output:match("JSON policy observations: 0 warnings / %d+ checks"), output
 assert(output:match("U32BE framing: %d+ passed, 0 failed"), output)
 local orange, white, red = "\127FF7E00[Skynet]", "\127FFFFFF", "\127FF0001"
 assert(messages[1]:sub(1, #orange + #white) == orange .. white)
+command("chat", "native", "on")
+assert(messages[#messages] == orange .. red .. " Native chat controls unavailable" .. white)
+assert(#timers == 0)
+assert(not api.SendChat("public", "not connected"))
 command("ping")
 assert(messages[#messages] == orange .. red .. " Ping failed: not connected" .. white)
 command("status")
@@ -1536,6 +1544,26 @@ chat_socket:read(preferences_reply("1", "0", "1"))
 deny_standings(chat_socket)
 receive_chat("public", public_chat_line)
 receive_chat("alliance")
+-- Outgoing chat uses the same authenticated connection. Never claim
+-- sender or alliance identity, and do not echo a local duplicate.
+local chat_start = #table.concat(chat_socket.sent)
+command("chat", "public", "a", "multi-word", "message")
+local sent_chat = decode_last(chat_socket, chat_start)
+assert(sent_chat.action == "chat.send" and sent_chat.channel == "public"
+    and sent_chat.text == "a multi-word message" and sent_chat.sender == nil and sent_chat.alliance_id == nil)
+assert(not api.SendChat("alliance", "another message while pending"))
+chat_socket:read(wire('{"action":"chat.send_result","ok":1}'))
+assert(not api.SendChat("native", "message"))
+assert(not api.SendChat("public", "   "))
+assert(not api.SendChat("public", "bad\nline"))
+assert(not api.SendChat("public", string.rep("x", 513)))
+chat_start = #table.concat(chat_socket.sent)
+assert(api.SendChat("alliance", "private multi-word message"))
+sent_chat = decode_last(chat_socket, chat_start)
+assert(sent_chat.action == "chat.send" and sent_chat.channel == "alliance"
+    and sent_chat.text == "private multi-word message")
+chat_socket:read(wire('{"action":"chat.send_result","ok":0,"error":"Confirmed alliance membership required"}'))
+assert(messages[#messages] == orange .. red .. " Chat rejected: Confirmed alliance membership required" .. white)
 receive_chat("unknown")
 chat_socket:read(invalid_account)
 receive_chat("public") -- old permissions are no longer current

@@ -1,4 +1,4 @@
--- UI-free core. Automatic connection is opt-in.
+-- Core with optional native chat adapter. Automatic connection is opt-in.
 local json_ok, json = pcall(function()
     local decoder = dofile("JSON/lunajson/decoder.lua")
     local encoder = dofile("JSON/lunajson/encoder.lua")
@@ -92,7 +92,7 @@ if account_warning then report_error(account_warning) end
 
 -- A persistent development session. Saved login is opt-in; no retry loop.
 -- All modules are loaded during initialization.
-local session, maybe_auto_login, target_notice
+local session, maybe_auto_login, target_notice, native_chat
 local login_attempted
 local in_game, auto_attempted, unloading, initialized = false, false, false, false
 
@@ -169,6 +169,15 @@ local function emit(name, data)
         else
             report_error("Standing or warranty result not received: " .. tostring(data.reason))
         end
+    elseif name == "SKYNET_CLIENT_REQUEST_RESULT" and data.action == "chat.send" then
+        local reply = data.message
+        if data.received then
+            if not reply or (reply.ok ~= 1 and reply.ok ~= true) then
+                report_error("Chat rejected: " .. tostring(reply and reply.error or "invalid reply"))
+            end
+        else
+            report_error("Chat delivery not confirmed; check before retrying")
+        end
     elseif name == "SKYNET_CLIENT_REQUEST_RESULT" and data.action == "system.ping" then
         if data.received then
             report("system.pong received: PASS")
@@ -179,6 +188,10 @@ local function emit(name, data)
     if name == "SKYNET_CLIENT_MESSAGE" and data.action == "chat.message" then
         -- A display failure must not prevent the event from reaching UI plugins.
         pcall(display_chat, data)
+    end
+    if native_chat and name == "SKYNET_CLIENT_ACCOUNT"
+        and (data.state == "logging_out" or data.state == "logged_out") then
+        pcall(native_chat.AccountEnded)
     end
     if target_notice and ((name == "SKYNET_CLIENT_STATE" and data.state == "disconnected")
         or (name == "SKYNET_CLIENT_ACCOUNT" and (data.state == "logging_out" or data.state == "logged_out"))) then
@@ -653,6 +666,33 @@ local function server_command(args)
     report("Saved server: " .. server.host .. ":" .. server.port)
 end
 
+local function chat_command(args)
+    if not ready() then return end
+    local channel = args[2] and string.lower(args[2])
+    if channel == "native" then
+        if not native_chat then report_error("Native chat adapter unavailable"); return end
+        local option = args[3] and string.lower(args[3])
+        if not option or option == "status" then
+            report("Native selector integration: " .. native_chat.Status())
+        elseif not args[4] and (option == "on" or option == "off") then
+            local ok, err
+            local called
+            if option == "on" then called, ok, err = pcall(native_chat.Enable)
+            else called, ok, err = pcall(native_chat.Disable) end
+            if not called then report_error("Native chat setup or cleanup failed; restart VO")
+            elseif ok then report("Native selector integration: " .. native_chat.Status())
+            else report_error(err) end
+        else report_error("Usage: /skynet chat native [on | off | status]") end
+        return
+    end
+    if (channel == "public" or channel == "alliance") and args[3] then
+        local id, err = session.SendChat(channel, table.concat(args, " ", 3))
+        if not id then report_error("Chat not sent: " .. tostring(err)) end
+    else
+        report_error("Usage: /skynet chat public|alliance <message> or /skynet chat native [on|off|status]")
+    end
+end
+
 local function help()
     report("/skynet server - Show server settings")
     report("/skynet server set <host> <port> - Save a new server")
@@ -682,6 +722,10 @@ local function help()
     report("/skynet test framing - Test message framing")
     report("/skynet test target - Compare the current target's VO character IDs")
     report("/skynet test faction - Check native faction colors and guild tag")
+    report("/skynet chat public <message> - Send to Skynet public chat")
+    report("/skynet chat alliance <message> - Send to Skynet alliance chat")
+    report("/skynet_public and /skynet_alliance - Open native flight chat prompts")
+    report("/skynet chat native [on | off | status] - Test native station/PDA selectors")
     report("/skynet help - Show this list")
 end
 
@@ -714,6 +758,10 @@ RegisterUserCommand("skynet", function(_, args)
     end
     if name == "standing" then
         standing_command(args)
+        return
+    end
+    if name == "chat" then
+        chat_command(args)
         return
     end
     if name == "warranty" then
@@ -752,14 +800,22 @@ if session then
     end)
     if ok_notice then target_notice = result
     else report_error("Target notifications unavailable: " .. tostring(result)) end
+    local chat_ok, chat_result = pcall(function()
+        return dofile("Skynet/native_chat.lua")(session.SendChat, report, report_error,
+            function() return in_game and not unloading end)
+    end)
+    if chat_ok then native_chat = chat_result
+    else report_error("Native chat adapter unavailable") end
     local lifecycle = {}
     function lifecycle:UNLOAD_INTERFACE()
         unloading, in_game = true, false
+        if native_chat then pcall(native_chat.StopGame) end
         if target_notice then target_notice.Reset() end
         session.Stop()
     end
     function lifecycle:PLAYER_LOGGED_OUT()
         in_game, auto_attempted = false, false
+        if native_chat then pcall(native_chat.StopGame) end
         if target_notice then target_notice.Reset() end
         session.Disconnect()
     end
@@ -767,10 +823,12 @@ if session then
     function lifecycle:PLAYER_ENTERED_GAME()
         if unloading then return end
         if not in_game then in_game, auto_attempted = true, false end
+        if native_chat then pcall(native_chat.Resume) end
         maybe_auto_connect()
         maybe_auto_login()
     end
     function lifecycle:PLAYER_ENTERED_SECTOR()
+        if native_chat and not unloading then pcall(native_chat.Resume) end
         maybe_auto_login()
     end
     function lifecycle:TARGET_CHANGED()
@@ -790,7 +848,7 @@ if session then
     local api = {
         version = 1,
         Connect = session.Connect, Disconnect = session.Disconnect,
-        Status = session.Status, Request = session.Request,
+        Status = session.Status, Request = session.Request, SendChat = session.SendChat,
         Login = login, Logout = session.Logout, GetAccount = session.GetAccount,
         GetAccountSettings = session.GetAccountSettings,
         GetRemoteSettings = session.GetRemoteSettings,

@@ -2,12 +2,13 @@
 
 This repo contains the core SkyNet plugin for Vendetta Online. It will
 connect to the SkyNet server and provide a Lua API and game events.
-It will not need RmlUi or IUP.
+It does not need a separate RmlUi or IUP plugin. When available, the
+optional native chat adapter uses VO's own chat controls.
 
 The optional RmlUi interface lives at
 https://github.com/haxmeister/VO-Skynet-RmlUi.
 
-## Current step: alliance standings and warranties
+## Current step: native chat integration (development)
 
 This branch contains our TCP library and a strict port of Lunajson
 1.2.4 that does not use metatables. The strict port passed 47 compatibility
@@ -64,7 +65,74 @@ To test live communication, start the updated local SkyNet server
 | `/skynet standing remove` | Removes the targeted player's base standing. |
 | `/skynet warranty grant <seconds>` | Grants or extends the target's warranty. |
 | `/skynet warranty revoke` | Revokes the target's warranty. |
+| `/skynet chat public <message>` | Sends a public Skynet message. |
+| `/skynet chat alliance <message>` | Sends a message to your confirmed alliance. |
+| `/skynet_public` | Opens the native colored Public prompt while flying. |
+| `/skynet_alliance` | Opens the native colored Alliance prompt while flying. |
+| `/skynet chat native [on/off/status]` | Turns the station/PDA chat experiment on or off, or checks its status. |
 | `/skynet disconnect` | Closes the connection. |
+
+### Native chat (first live integration test)
+
+Public chat reaches logged-in Skynet characters, not VO channel 100.
+Alliance chat reaches confirmed members of your alliance. Neither
+channel relays to VO. You can also send chat from a desktop or
+optional UI plugin using the core API.
+
+Use the new slash commands even if native widget support is missing.
+In flight, `/skynet_public` and `/skynet_alliance` open the built-in
+chat input with a colored label. Bind those command names to your
+own keys; this release does not assign keys or add entries to the
+game's controls menu. The native command parser separates words;
+the flight prompt joins them with single spaces.
+
+Station and Navigation selectors are **off by default for live
+testing**. Disable or remove the separate ChatProbe research plugin
+first. Log in to the game and to Skynet, then use the game console:
+
+```text
+/skynet chat native on
+```
+
+Wait a second. On a supported station or PDA screen, Public and
+Alliance should appear next to the existing channel choices. Select
+one, enter a harmless multi-word test message, and press Enter.
+Check that the field clears and the message appears in Skynet chat
+(if its display preference is on). Check each route and switch back
+to a normal VO channel. The native channel indicator continues to
+show the game's own selected numbered channel.
+
+The adapter checks the active screen twice per second while the
+experiment is enabled. It keeps one wrapper per recognized editor
+and stops its timer when leaving the game. This does not yet cover
+maximized or capital ship chat. Screen changes, rebuilt widgets and
+two custom choices need live testing. Use harmless text only until
+we verify these cases. Do not switch screens with an unsent Skynet
+draft during this test.
+
+If the connection is down or a request cannot be queued, the
+station/PDA field keeps the message. It will not hand it to the VO
+sender. Clear any old draft before switching to another destination or
+logging into another character.
+Use the game console for slash commands while a Skynet channel is
+selected; the adapter will not send those commands as chat.
+An accepted request clears the field shortly after Enter; a server
+rejection or uncertain delivery is reported later. No automatic
+retry or native fallback is used. The API permits one pending chat
+send at a time.
+
+To remove the added selectors, select a normal VO channel on
+each tested screen and erase any unsent Skynet draft. In the console:
+
+```text
+/skynet chat native off
+```
+
+If cleanup cannot be confirmed, restart VO. The experiment stops
+sending custom chat and keeps a guard on any editor it cannot safely
+restore. Its on/off choice lasts only until the plugin is reloaded.
+Incoming messages, website display settings, faction colors and
+custom message events are unchanged.
 
 Wait for the Connected message before sending a ping. You can ping
 more than once without reconnecting. On a timeout, the client closes
@@ -297,10 +365,13 @@ On a machine with Lua, run from the root of the repo:
 lua tests/run_json_probe.lua
 lua tests/transport_probe.lua
 lua tests/mock_vo.lua
+lua tests/mock_native_chat.lua
 ```
 
 Or use `texlua tests/run_json_probe.lua` if you have TeX Live. The command
 `lua tests/mock_vo.lua` checks the plugin entry point with a fake VO API.
+`lua tests/mock_native_chat.lua` checks the optional chat adapter,
+including route isolation, deferred clearing, screen changes and cleanup.
 CI also runs a pinned external JSONTestSuite corpus using the restricted
 loader. This is a developer test only, not a player dependency.
 Read [the evaluation](docs/json-evaluation.md) for the results

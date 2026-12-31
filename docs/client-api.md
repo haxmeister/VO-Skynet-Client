@@ -38,6 +38,7 @@ its functions; they do not take a self argument.
 | `SkynetClient.GetAutoConnect()` | Boolean saved automatic connection preference |
 | `SkynetClient.SetAutoConnect(enabled)` | true if the boolean was saved, or nil and an error |
 | `SkynetClient.Request(message, reply_action)` | A local request ID, or nil and an error if rejected |
+| `SkynetClient.SendChat(channel, text)` | A local chat request ID, or nil and an error if rejected |
 | `SkynetClient.Print(message)` | Prints an orange label and white text |
 | `SkynetClient.PrintError(message)` | Prints an orange label and red text |
 | `SkynetClient.GetCharacterAppearance(vo_character_id)` | Fresh table with available native faction and guild data, or nil and an error for an invalid ID |
@@ -237,6 +238,32 @@ other character names.
 A UI plugin can display received chat in its own panel regardless of
 the native chat settings. Standings cache updates and VO target events
 also remain available when automatic target notices are off.
+
+### Sending chat
+
+Use the same core function from any UI plugin:
+
+```lua
+local id, err = SkynetClient.SendChat("alliance", "Meet at Dau L-10")
+```
+
+The channel is `public` or `alliance`. The text must be nonblank
+and fit on one line, up to 512 characters. The server uses the
+logged-in character, confirms alliance membership and broadcasts
+the message. The client does not supply a sender or alliance ID.
+
+A request ID means the request was accepted by the core; it does
+not confirm delivery. Listen for `SKYNET_CLIENT_REQUEST_RESULT`
+with action `chat.send` and the matching local request ID. A received
+`chat.send_result` with `ok` set to true or 1 confirms success.
+A rejection has an error message. If no result arrives, delivery
+is unknown; do not retry automatically. Only one chat send can be
+pending at a time. The normal `chat.message` event carries the
+server broadcast, including to the sender. The core does not
+create a duplicate local echo.
+
+The optional native chat adapter uses this same function and has
+no effect on delivery of incoming events or website preferences.
 
 ### Alliance standings and warranties
 

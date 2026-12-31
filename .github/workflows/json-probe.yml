@@ -36,8 +36,10 @@ jobs:
         run: lua${{ matrix.lua }} tests/run_json_probe.lua
       - name: Test U32BE framing and transport
         run: lua${{ matrix.lua }} tests/transport_probe.lua
-      - name: Test the UI-free plugin
+      - name: Test the core without native UI
         run: lua${{ matrix.lua }} tests/mock_vo.lua
+      - name: Test the native chat adapter
+        run: lua${{ matrix.lua }} tests/mock_native_chat.lua
       - name: Check out pinned JSONTestSuite corpus
         uses: actions/checkout@v4
         with:

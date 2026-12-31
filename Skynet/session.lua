@@ -612,6 +612,22 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
         return request_message(message, reply_action)
     end
 
+    -- Use the server's existing chat RPC. Never claim a sender or
+    -- alliance ID: the server uses the authenticated character.
+    function session.SendChat(channel, text)
+        local attempt = active
+        if not attempt or attempt.state ~= "connected" then return nil, "not connected" end
+        if attempt.account_state ~= "logged_in" then return nil, "Log in to Skynet first" end
+        if channel ~= "public" and channel ~= "alliance" then return nil, "Invalid chat channel" end
+        if type(text) ~= "string" or not string.find(text, "%S") or string.find(text, "%c")
+            or #text > 2048 then return nil, "Chat must be 1-512 characters on one line" end
+        -- Count UTF-8 code points without requiring a Lua utf8 library.
+        -- The encoder and server validate UTF-8 and the full wire policy.
+        local _, continuations = string.gsub(text, "[\128-\191]", "")
+        if #text - continuations > 512 then return nil, "Chat must be 1-512 characters on one line" end
+        return request_message({action = "chat.send", channel = channel, text = text}, "chat.send_result")
+    end
+
     function session.Login(username, password, character_name, vo_character_id, character_appearance)
         local attempt = active
         if not attempt or attempt.state ~= "connected" then return nil, "not connected" end
