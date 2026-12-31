@@ -724,8 +724,8 @@ local function help()
     report("/skynet test faction - Check native faction colors and guild tag")
     report("/skynet chat public <message> - Send to Skynet public chat")
     report("/skynet chat alliance <message> - Send to Skynet alliance chat")
-    report("/skynet_public and /skynet_alliance - Open native flight chat prompts")
-    report("/skynet chat native [on | off | status] - Test native station/PDA selectors")
+    report("/say_public and /say_alliance - Open native flight chat prompts")
+    report("/skynet chat native [on | off | status] - Enable, disable or check native station/PDA selectors")
     report("/skynet help - Show this list")
 end
 
@@ -876,6 +876,8 @@ if session then
     end
     initialized = true
     if not in_game and not unloading then in_game = already_in_game() end
+    -- Also start native chat when VO reloads the interface in-game.
+    if native_chat and not unloading then pcall(native_chat.Resume) end
     maybe_auto_connect()
     maybe_auto_login()
 end

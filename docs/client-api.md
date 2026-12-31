@@ -262,8 +262,13 @@ pending at a time. The normal `chat.message` event carries the
 server broadcast, including to the sender. The core does not
 create a duplicate local echo.
 
-The optional native chat adapter uses this same function and has
-no effect on delivery of incoming events or website preferences.
+The native chat adapter uses this same function and has no effect
+on incoming events or website preferences. The station and Navigation
+selectors start automatically on supported game interfaces.
+The flight chat prompt commands are `say_public` and `say_alliance`.
+The selectors can be turned off for the current interface session
+with `/skynet chat native off`. The shared SendChat API remains
+available regardless of native widget support.
 
 ### Alliance standings and warranties
 

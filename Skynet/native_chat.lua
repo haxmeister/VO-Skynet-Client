@@ -9,11 +9,11 @@ return function(send, report, report_error, in_game)
     }
     local labels = {"sector", "channel", "group", "guild", "system"}
     local channels = {
-        {id = "public", title = "Public", token = "\127e6bb63Public:", opener = "skynet_public"},
-        {id = "alliance", title = "Alliance", token = "\12737c8abAlliance:", opener = "skynet_alliance"},
+        {id = "public", title = "Public", token = "\127e6bb63Public:", opener = "say_public"},
+        {id = "alliance", title = "Alliance", token = "\12737c8abAlliance:", opener = "say_alliance"},
     }
     local records = {}
-    local wanted, running, poll, opener = false, false, nil, nil
+    local wanted, running, poll, opener = true, false, nil, nil
 
     local function get(fn)
         local ok, value = pcall(fn)
@@ -280,6 +280,26 @@ return function(send, report, report_error, in_game)
         report("Skynet chat ready: " .. which)
     end
 
+    -- Another plugin or the game may replace a callback. Never
+    -- overwrite that replacement. Disable our selectors if detected,
+    -- and lock the recognized entry if a custom draft could be exposed.
+    local function quarantine(r)
+        if r.quarantined then return end
+        r.quarantined, r.broken = true, true
+        local protect = selection(r) ~= "native" or r.draft or r.clear
+        cancel_clear(r)
+        for i = 1, #r.widgets do
+            call(function() r.widgets[i].active = "NO" end)
+        end
+        if protect then
+            call(function() r.entry.active = "NO" end)
+            if toggle(get(function() return r.entry.active end)) ~= false then
+                report_error("Native chat callback changed and chat lock could not be confirmed; do not type here")
+            end
+        end
+        report_error("Native chat callback changed; Skynet selectors disabled; restart VO")
+    end
+
     local function refresh()
         if not running or not in_game() then return end
         local which, row, radio, entry = active_screen()
@@ -287,9 +307,8 @@ return function(send, report, report_error, in_game)
         local old = records[which]
         if old then
             if current(old) then
-                if get(function() return old.entry.action end) ~= old.wrapper and not old.broken then
-                    old.broken = true
-                    report_error("Native chat callback changed; restart VO before using Skynet channels")
+                if get(function() return old.entry.action end) ~= old.wrapper then
+                    quarantine(old)
                 end
                 return
             end

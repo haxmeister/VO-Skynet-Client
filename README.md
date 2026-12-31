@@ -8,7 +8,7 @@ optional native chat adapter uses VO's own chat controls.
 The optional RmlUi interface lives at
 https://github.com/haxmeister/VO-Skynet-RmlUi.
 
-## Current step: native chat integration (development)
+## Current step: native chat integration
 
 This branch contains our TCP library and a strict port of Lunajson
 1.2.4 that does not use metatables. The strict port passed 47 compatibility
@@ -67,12 +67,12 @@ To test live communication, start the updated local SkyNet server
 | `/skynet warranty revoke` | Revokes the target's warranty. |
 | `/skynet chat public <message>` | Sends a public Skynet message. |
 | `/skynet chat alliance <message>` | Sends a message to your confirmed alliance. |
-| `/skynet_public` | Opens the native colored Public prompt while flying. |
-| `/skynet_alliance` | Opens the native colored Alliance prompt while flying. |
-| `/skynet chat native [on/off/status]` | Turns the station/PDA chat experiment on or off, or checks its status. |
+| `/say_public` | Opens the native colored Public prompt while flying. |
+| `/say_alliance` | Opens the native colored Alliance prompt while flying. |
+| `/skynet chat native [on/off/status]` | Turns the native station/PDA selectors on or off, or checks their status. |
 | `/skynet disconnect` | Closes the connection. |
 
-### Native chat (first live integration test)
+### Native chat
 
 Public chat reaches logged-in Skynet characters, not VO channel 100.
 Alliance chat reaches confirmed members of your alliance. Neither
@@ -80,35 +80,31 @@ channel relays to VO. You can also send chat from a desktop or
 optional UI plugin using the core API.
 
 Use the new slash commands even if native widget support is missing.
-In flight, `/skynet_public` and `/skynet_alliance` open the built-in
+In flight, `/say_public` and `/say_alliance` open the built-in
 chat input with a colored label. Bind those command names to your
 own keys; this release does not assign keys or add entries to the
 game's controls menu. The native command parser separates words;
 the flight prompt joins them with single spaces.
 
-Station and Navigation selectors are **off by default for live
-testing**. Disable or remove the separate ChatProbe research plugin
-first. Log in to the game and to Skynet, then use the game console:
+Station and Navigation selectors are on by default when VO exposes
+the required native controls. Remove the separate ChatProbe research
+plugin if you still have it installed. Public and Alliance appear
+next to the existing channel choices when you open a supported
+station or PDA screen. Select one, type your message, and press
+Enter. The native channel indicator continues to show the game's
+own selected numbered channel.
 
-```text
-/skynet chat native on
-```
+The adapter checks the active screen twice per second while enabled.
+It adds the selectors once per recognized editor and stops its timer
+when leaving the game. Live testing confirmed normal station and
+Navigation chat, flight prompts, screen transitions and disconnected
+behavior. Maximized and capital ship chat are not yet supported.
+Clear unsent Skynet drafts before leaving a screen.
 
-Wait a second. On a supported station or PDA screen, Public and
-Alliance should appear next to the existing channel choices. Select
-one, enter a harmless multi-word test message, and press Enter.
-Check that the field clears and the message appears in Skynet chat
-(if its display preference is on). Check each route and switch back
-to a normal VO channel. The native channel indicator continues to
-show the game's own selected numbered channel.
-
-The adapter checks the active screen twice per second while the
-experiment is enabled. It keeps one wrapper per recognized editor
-and stops its timer when leaving the game. This does not yet cover
-maximized or capital ship chat. Screen changes, rebuilt widgets and
-two custom choices need live testing. Use harmless text only until
-we verify these cases. Do not switch screens with an unsent Skynet
-draft during this test.
+You can turn the selectors back on with `/skynet chat native on`
+and check their status with `/skynet chat native status`. The
+direct-send commands and flight prompts remain available even if
+the station/PDA selectors are off or unsupported.
 
 If the connection is down or a request cannot be queued, the
 station/PDA field keeps the message. It will not hand it to the VO
@@ -128,11 +124,14 @@ each tested screen and erase any unsent Skynet draft. In the console:
 /skynet chat native off
 ```
 
-If cleanup cannot be confirmed, restart VO. The experiment stops
-sending custom chat and keeps a guard on any editor it cannot safely
-restore. Its on/off choice lasts only until the plugin is reloaded.
-Incoming messages, website display settings, faction colors and
-custom message events are unchanged.
+If cleanup cannot be confirmed, restart VO. Turning off the
+selectors stops custom submissions from those fields and retains
+the guard on any editor it cannot safely restore. If the adapter
+detects that another callback replaced its chat hook, it disables
+its selectors and attempts to lock the affected entry when needed.
+Restart VO if a conflict is reported. Turning the selectors off
+lasts until the next interface reload. Incoming messages, website
+display settings, faction colors and custom events are unchanged.
 
 Wait for the Connected message before sending a ping. You can ping
 more than once without reconnecting. On a timeout, the client closes

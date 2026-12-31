@@ -84,9 +84,19 @@ local adapter = run("Skynet/native_chat.lua")(
     function(message) messages[#messages+1] = message end,
     function() return in_game end)
 assert(#timers == 0 and station_entry.action == native)
-assert(adapter.Enable())
+assert(commands.say_public and commands.say_alliance)
+assert(not commands.skynet_public and not commands.skynet_alliance)
+-- Default on, but no timer until a real in-game Resume.
+in_game = false
+adapter.Resume()
+assert(#timers == 0)
+in_game = true
+adapter.Resume()
+local initial_poll = latest(500)
+adapter.Resume()
+assert(#timers == 1 and latest(500) == initial_poll)
 assert(#station_row.children == 0)
-latest(500).fn()
+initial_poll.fn()
 assert(#station_row.children == 2 and #pda_row.children == 0)
 assert(station_row.children[1].title == "Public" and station_row.children[2].title == "Alliance")
 assert(station_row.children[2].imcheck == station_row[1].imcheck)
@@ -151,15 +161,18 @@ assert(#station_row.children == 2 and station_entry.action == action)
 assert(adapter.Disable())
 assert(#station_row.children == 0 and #pda_row.children == 0)
 assert(station_entry.action == native and pda_entry.action == native)
+local timer_count = #timers
+adapter.Resume()
+assert(#timers == timer_count) -- manual off is respected
 
 -- Native flight openers use the proven activation event and exact separator.
 general.chatentry = hud
-commands.skynet_public("skynet_public", {})
+commands.say_public("say_public", {})
 latest(120).fn()
 assert(activations[1] == "\127e6bb63Public: ")
 commands["\127e6bb63Public:"]("", {"several", "words"})
 assert(sent[4][1] == "public" and sent[4][2] == "several words")
-commands.skynet_alliance("", {})
+commands.say_alliance("", {})
 latest(120).fn()
 assert(activations[2] == "\12737c8abAlliance: ")
 commands["\12737c8abAlliance:"]("", {"private", "words"})
@@ -168,7 +181,7 @@ commands["\12737c8abAlliance:"]("", {"/skynet", "account", "set", "hidden", "hid
 assert(#sent == 5)
 -- Do not open a hidden HUD prompt when Navigation is active.
 general.chatentry = pda_entry
-commands.skynet_public("", {})
+commands.say_public("", {})
 assert(#activations == 2)
 
 -- Rebuilt UI: only new handles are touched.
@@ -209,4 +222,18 @@ pda_entry.value = "new draft"
 assert(pda_entry.action(pda_entry, 13, pda_entry.value) == -1 and #sent == 6)
 latest(120).fn()
 assert(pda_entry.value == "")
+
+-- If another callback replaces the guarded editor, do not overwrite it
+-- or leave an apparently usable Skynet destination. Protect a draft.
+select_route(pda_row, 7)
+pda_entry.value = "sensitive draft"
+connected = false
+assert(pda_entry.action(pda_entry, 13, pda_entry.value) == -1)
+local replacement = function() error("replacement must not be invoked") end
+pda_entry.action = replacement
+latest(500).fn()
+assert(pda_entry.action == replacement and pda_entry.active == "NO")
+assert(pda_row.children[1].active == "NO" and pda_row.children[2].active == "NO")
+assert(not adapter.Disable())
+assert(pda_entry.action == replacement)
 print("Native chat adapter: PASS")

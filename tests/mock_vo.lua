@@ -81,10 +81,10 @@ assert(events[1].name == "SKYNET_CLIENT_READY")
 env.dofile = function(path)
     error("plugin-relative dofile outside initialization: " .. path)
 end
-assert(registered.skynet and registered.skynet_public and registered.skynet_alliance)
+assert(registered.skynet and registered.say_public and registered.say_alliance)
 assert(registered["\127e6bb63Public:"] and registered["\12737c8abAlliance:"])
 for name in pairs(registered) do
-    assert(name == "skynet" or name == "skynet_public" or name == "skynet_alliance"
+    assert(name == "skynet" or name == "say_public" or name == "say_alliance"
         or name == "\127e6bb63Public:" or name == "\12737c8abAlliance:", "unexpected command: " .. name)
 end
 local function command(...)
@@ -370,7 +370,7 @@ print("Chat text control-byte escaping: PASS")
 
 -- Start a fresh core in the same game configuration store, as if the
 -- interface were reloaded. It must read the saved endpoint at startup.
-local function reload(expect_connection)
+local function reload(expect_connection, expect_native_poll)
     registered, listeners, events, timers = {}, {}, {}, {}
     env.dofile = load
     local count, old_writes = #sockets, writes
@@ -378,7 +378,7 @@ local function reload(expect_connection)
     env.dofile = function() error("late dofile") end
     api = assert(rawget(env, "SkynetClient"))
     assert(#sockets == count + (expect_connection and 1 or 0))
-    assert(#timers == (expect_connection and 1 or 0) and writes == old_writes)
+    assert(#timers == (expect_connection and 1 or 0) + (expect_native_poll and 1 or 0) and writes == old_writes)
 end
 reload()
 assert(api.SetServer("test.example.net", 9876))
@@ -1596,3 +1596,34 @@ chat_socket:read(logout_success)
 receive_chat("alliance")
 env.ProcessEvent("UNLOAD_INTERFACE", {})
 print("Public and alliance chat display is independent of event delivery: PASS")
+
+-- The default native adapter starts only while a game character is
+-- active, including an interface reload, and respects manual off.
+-- No widgets need to exist until the deferred poll finds a screen.
+env.iup = {IGNORE = -1, DEFAULT = -2}
+for _, name in ipairs({"GetType", "stationtoggle", "Append", "Map", "Refresh", "Detach", "Destroy"}) do
+    env.iup[name] = function() error("idle polling must not touch missing widgets") end
+end
+saved, write_mode = {}, nil
+game_connected, character, character_name = false, 0, nil
+reload()
+assert(#timers == 0)
+game_connected, character, character_name = true, 10101, "Local Pilot"
+env.ProcessEvent("PLAYER_ENTERED_GAME", {})
+assert(#timers == 1 and timers[1].ms == 500)
+env.ProcessEvent("PLAYER_ENTERED_GAME", {})
+assert(#timers == 1)
+local native_poll = timers[1]
+command("chat", "native", "off")
+assert(native_poll.killed)
+native_poll:fire()
+env.ProcessEvent("PLAYER_ENTERED_SECTOR", {})
+assert(#timers == 1)
+env.ProcessEvent("UNLOAD_INTERFACE", {})
+reload(false, true)
+assert(#timers == 1 and timers[1].ms == 500)
+native_poll = timers[1]
+env.ProcessEvent("PLAYER_LOGGED_OUT", {})
+assert(native_poll.killed)
+env.ProcessEvent("UNLOAD_INTERFACE", {})
+print("Native chat default startup, reload, manual off and logout: PASS")
