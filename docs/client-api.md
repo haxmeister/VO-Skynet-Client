@@ -233,7 +233,12 @@ settings are loading or unavailable. The core prints automatic chat
 only when the current login's settings are ready and the corresponding
 channel is enabled. It does not buffer or replay hidden messages.
 Sender guild tags and faction colors use the same display helpers as
-other character names.
+other character names. Chat lines use [Public] in light purple
+(#C8A2FF) or [Alliance] in cyan (#00FFFF), without the [Skynet]
+prefix. The colon and message use the same color as the channel
+label and flight prompt. Names and guild tags retain their native
+faction color (white when unknown). The normal and error output
+helpers still use the [Skynet] prefix.
 
 A UI plugin can display received chat in its own panel regardless of
 the native chat settings. Standings cache updates and VO target events

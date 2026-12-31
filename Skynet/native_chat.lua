@@ -1,7 +1,7 @@
 -- Optional adapter for the native VO chat widgets. No additional UI
 -- library is loaded. Only touch recognized, currently exposed handles.
 -- The core remains usable when the ordinary plugin API is unavailable.
-return function(send, report, report_error, in_game)
+return function(send, report, report_error, in_game, chat_prompt)
     local adapter = {}
     local roots = {
         station = function() return StationChatArea end,
@@ -9,8 +9,8 @@ return function(send, report, report_error, in_game)
     }
     local labels = {"sector", "channel", "group", "guild", "system"}
     local channels = {
-        {id = "public", title = "Public", token = "\127e6bb63Public:", opener = "say_public"},
-        {id = "alliance", title = "Alliance", token = "\12737c8abAlliance:", opener = "say_alliance"},
+        {id = "public", title = "Public", token = chat_prompt("public"), opener = "say_public"},
+        {id = "alliance", title = "Alliance", token = chat_prompt("alliance"), opener = "say_alliance"},
     }
     local records = {}
     local wanted, running, poll, opener = true, false, nil, nil

@@ -79,6 +79,13 @@ Alliance chat reaches confirmed members of your alliance. Neither
 channel relays to VO. You can also send chat from a desktop or
 optional UI plugin using the core API.
 
+Public chat uses light purple (#C8A2FF), and Alliance chat uses
+cyan (#00FFFF). The channel label, colon and message text match
+the color of the flight prompt. The sender's name and guild tag
+keep their native faction color, or white if it is unknown.
+Chat lines begin with [Public] or [Alliance], not [Skynet].
+The orange [Skynet] label is still used for status and error messages.
+
 Use the new slash commands even if native widget support is missing.
 In flight, `/say_public` and `/say_alliance` open the built-in
 chat input with a colored label. Bind those command names to your

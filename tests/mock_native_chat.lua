@@ -73,6 +73,7 @@ local function latest(ms)
     end
     error("timer not scheduled")
 end
+local formatter = run("Skynet/output.lua")(function() end)
 local adapter = run("Skynet/native_chat.lua")(
     function(channel, text)
         assert(channel == "public" or channel == "alliance")
@@ -82,7 +83,7 @@ local adapter = run("Skynet/native_chat.lua")(
     end,
     function(message) messages[#messages+1] = message end,
     function(message) messages[#messages+1] = message end,
-    function() return in_game end)
+    function() return in_game end, formatter.chat_prompt)
 assert(#timers == 0 and station_entry.action == native)
 assert(commands.say_public and commands.say_alliance)
 assert(not commands.skynet_public and not commands.skynet_alliance)
@@ -169,15 +170,15 @@ assert(#timers == timer_count) -- manual off is respected
 general.chatentry = hud
 commands.say_public("say_public", {})
 latest(120).fn()
-assert(activations[1] == "\127e6bb63Public: ")
-commands["\127e6bb63Public:"]("", {"several", "words"})
+assert(activations[1] == "\127c8a2ffPublic: ")
+commands["\127c8a2ffPublic:"]("", {"several", "words"})
 assert(sent[4][1] == "public" and sent[4][2] == "several words")
 commands.say_alliance("", {})
 latest(120).fn()
-assert(activations[2] == "\12737c8abAlliance: ")
-commands["\12737c8abAlliance:"]("", {"private", "words"})
+assert(activations[2] == "\12700ffffAlliance: ")
+commands["\12700ffffAlliance:"]("", {"private", "words"})
 assert(sent[5][1] == "alliance" and sent[5][2] == "private words")
-commands["\12737c8abAlliance:"]("", {"/skynet", "account", "set", "hidden", "hidden"})
+commands["\12700ffffAlliance:"]("", {"/skynet", "account", "set", "hidden", "hidden"})
 assert(#sent == 5)
 -- Do not open a hidden HUD prompt when Navigation is active.
 general.chatentry = pda_entry

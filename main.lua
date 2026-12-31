@@ -25,7 +25,7 @@ local appearance = dofile("Skynet/appearance.lua")
 local function report_character(before, name, vo_id, after)
     output.character(before, name, appearance.GetCharacter(vo_id), after)
 end
-local function report_remote_character(before, name, info, after)
+local function remote_appearance(info)
     -- Remote records contain a faction ID rather than a presentation
     -- code. Use the native palette if no local color was supplied.
     if type(info) == "table" and not info.faction_color then
@@ -33,7 +33,10 @@ local function report_remote_character(before, name, info, after)
         decorated.guild_tag = info.guild_tag
         info = decorated
     end
-    output.character(before, name, info, after)
+    return info
+end
+local function report_remote_character(before, name, info, after)
+    output.character(before, name, remote_appearance(info), after)
 end
 local function report_probe(message)
     if string.match(message, "^FAIL ") or string.match(message, "^WARN ")
@@ -107,17 +110,11 @@ local function display_chat(data)
     if type(message) ~= "table" or type(message.sender) ~= "table"
         or type(message.sender.name) ~= "string" or message.sender.name == ""
         or type(message.text) ~= "string" or message.text == "" then return end
-    local label
-    if message.channel == "public" and remote.account.show_public_chat then
-        label = "[Public] "
-    elseif message.channel == "alliance" and remote.account.show_alliance_chat then
-        label = "[Alliance] "
-    else
-        return
-    end
+    if not ((message.channel == "public" and remote.account.show_public_chat)
+        or (message.channel == "alliance" and remote.account.show_alliance_chat)) then return end
     -- Use only validated portable fields, not an arbitrary wire color.
-    local info = appearance.CopyFields(message.sender, {})
-    report_remote_character(label, message.sender.name, info, ": " .. message.text)
+    local info = remote_appearance(appearance.CopyFields(message.sender, {}))
+    output.chat(message.channel, message.sender.name, info, message.text)
 end
 
 local function emit(name, data)
@@ -802,7 +799,7 @@ if session then
     else report_error("Target notifications unavailable: " .. tostring(result)) end
     local chat_ok, chat_result = pcall(function()
         return dofile("Skynet/native_chat.lua")(session.SendChat, report, report_error,
-            function() return in_game and not unloading end)
+            function() return in_game and not unloading end, output.chat_prompt)
     end)
     if chat_ok then native_chat = chat_result
     else report_error("Native chat adapter unavailable") end

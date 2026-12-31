@@ -82,10 +82,10 @@ env.dofile = function(path)
     error("plugin-relative dofile outside initialization: " .. path)
 end
 assert(registered.skynet and registered.say_public and registered.say_alliance)
-assert(registered["\127e6bb63Public:"] and registered["\12737c8abAlliance:"])
+assert(registered["\127c8a2ffPublic:"] and registered["\12700ffffAlliance:"])
 for name in pairs(registered) do
     assert(name == "skynet" or name == "say_public" or name == "say_alliance"
-        or name == "\127e6bb63Public:" or name == "\12737c8abAlliance:", "unexpected command: " .. name)
+        or name == "\127c8a2ffPublic:" or name == "\12700ffffAlliance:", "unexpected command: " .. name)
 end
 local function command(...)
     registered.skynet("skynet", {...})
@@ -366,7 +366,15 @@ formatter.info("one\n\127FF0001two\0")
 formatter.error("error\r\t")
 assert(lines[1] == orange .. white .. " one  FF0001two " .. white)
 assert(lines[2] == orange .. red .. " error  " .. white)
-print("Chat text control-byte escaping: PASS")
+formatter.chat("alliance", "Pilot\nName", {faction_color = "ff00AA", guild_tag = "ITO"}, "A\127FF0000B")
+assert(lines[3] == "\12700ffff[Alliance] \127FF00AA[ITO] Pilot Name\12700ffff: A FF0000B" .. white)
+formatter.chat("public", "Unknown", {guild_tag = "[bad]", faction_color = "bad"}, "Hello")
+assert(lines[4] == "\127c8a2ff[Public] " .. white .. "Unknown\127c8a2ff: Hello" .. white)
+assert(formatter.chat_prompt("public") == "\127c8a2ffPublic:")
+assert(formatter.chat_prompt("alliance") == "\12700ffffAlliance:")
+formatter.chat("invalid", "Pilot", {}, "Message")
+assert(#lines == 4 and formatter.chat_prompt("invalid") == nil)
+print("Chat formatter colors, status prefix and control-byte escaping: PASS")
 
 -- Start a fresh core in the same game configuration store, as if the
 -- interface were reloaded. It must read the saved endpoint at startup.
@@ -1536,8 +1544,9 @@ local function receive_chat(channel, expected)
         assert(#messages == lines)
     end
 end
-local public_chat_line = orange .. white .. " [Public] \1271234AB[ITO] Remote Pilot" .. white .. ": Hello!" .. white
-local alliance_chat_line = orange .. white .. " [Alliance] \1271234AB[ITO] Remote Pilot" .. white .. ": Hello!" .. white
+local public_color, alliance_color = "\127c8a2ff", "\12700ffff"
+local public_chat_line = public_color .. "[Public] \1271234AB[ITO] Remote Pilot" .. public_color .. ": Hello!" .. white
+local alliance_chat_line = alliance_color .. "[Alliance] \1271234AB[ITO] Remote Pilot" .. alliance_color .. ": Hello!" .. white
 receive_chat("public") -- preferences loading
 receive_chat("alliance")
 chat_socket:read(preferences_reply("1", "0", "1"))
@@ -1581,7 +1590,8 @@ receive_chat("alliance", alliance_chat_line)
 local previous_lines, previous_delivered = #messages, #received_chat
 chat_socket:read(wire('{"action":"chat.message","channel":"public","text":"A\\nB\\u007fFF0000","sender":{"id":43,"name":"Unknown","guild_tag":"[BAD]"}}'))
 assert(#received_chat == previous_delivered + 1 and #messages == previous_lines + 1)
-assert(messages[#messages] == notice_line("[Public] Unknown: A B FF0000"))
+assert(messages[#messages] == public_color .. "[Public] " .. white .. "Unknown"
+    .. public_color .. ": A B FF0000" .. white)
 previous_lines, previous_delivered = #messages, #received_chat
 chat_socket:read(wire('{"action":"chat.message","channel":"public","text":"Missing sender"}'))
 assert(#received_chat == previous_delivered + 1 and #messages == previous_lines)
