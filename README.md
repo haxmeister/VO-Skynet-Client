@@ -60,6 +60,9 @@ To test live communication, start the updated local SkyNet server
 | `/skynet settings refresh` | Requests fresh plugin settings from the server. |
 | `/skynet presence` | Lists online alliance characters and their sectors. |
 | `/skynet presence refresh` | Requests a fresh live roster. |
+| `/skynet sightings` | Lists recent alliance sightings. |
+| `/skynet sightings refresh` | Checks sighting permissions again and clears the local sighting cache. |
+| `/skynet sightings probe` | Lists confirmed local player contacts without reporting them. |
 | `/skynet standing` | Shows the alliance cache status. |
 | `/skynet standing refresh` | Reloads the alliance cache. |
 | `/skynet standing target` | Shows standing and warranty for the current target. |
@@ -292,6 +295,25 @@ Your own location is reported even if you are not in an alliance.
 Only members of your current alliance with permission can read it.
 Logout, disconnect and closing VO remove your session's presence
 from the server. No location reports or lists are saved by the client.
+
+### Alliance sightings
+
+A sighting means an alliance member saw another player in a sector.
+The player does not need Skynet or a Skynet account. A sighting is
+not a live location. Unlike presence, sighting reports expire after
+five minutes in memory.
+
+On a supported server, the core checks your reporting and receiving
+permissions at login. It checks for players when you change sectors
+or players enter or leave your sector. It skips your own character,
+NPC names beginning with *, and contacts it cannot identify. It does
+not repeatedly report the same contact while they remain in your
+sector. Reports are sent only to allowed members of your own alliance.
+
+Use `/skynet sightings` to check grants and see recent reports,
+including the sector, report age and observer. Use
+`/skynet sightings probe` to check which local contacts VO exposes.
+No native HUD or map display is added yet.
 
 ### Alliance standings and warranties
 

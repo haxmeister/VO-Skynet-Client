@@ -95,7 +95,7 @@ if account_warning then report_error(account_warning) end
 
 -- A persistent development session. Saved login is opt-in; no retry loop.
 -- All modules are loaded during initialization.
-local session, maybe_auto_login, target_notice, native_chat, native_charinfo, refresh_presence
+local session, maybe_auto_login, target_notice, native_chat, native_charinfo, refresh_presence, sighting_observer
 local login_attempted
 local in_game, auto_attempted, unloading, initialized = false, false, false, false
 
@@ -200,6 +200,8 @@ local function emit(name, data)
         else
             report_error("Standing or warranty result not received: " .. tostring(data.reason))
         end
+    elseif name == "SKYNET_CLIENT_SIGHTING_ERROR" then
+        report_error("Sighting report failed: " .. tostring(data.reason))
     elseif name == "SKYNET_CLIENT_PRESENCE_ERROR" then
         report_error("Presence update not sent: " .. tostring(data.reason))
     elseif name == "SKYNET_CLIENT_REQUEST_RESULT" and data.presence_current
@@ -246,6 +248,15 @@ local function emit(name, data)
     local connected = name == "SKYNET_CLIENT_STATE" and data.state == "connected"
     local ok = pcall(function() ProcessEvent(name, data) end)
     if not ok then report_error("Could not dispatch " .. name) end
+    if sighting_observer then
+        if name == "SKYNET_CLIENT_SIGHTING_ACCESS" then
+            sighting_observer.Reset()
+            if data.can_report then sighting_observer.Schedule() end
+        elseif (name == "SKYNET_CLIENT_ACCOUNT" and data.state ~= "logged_in")
+            or (name == "SKYNET_CLIENT_STATE" and data.state == "disconnected") then
+            sighting_observer.Reset()
+        end
+    end
     if connected and maybe_auto_login then maybe_auto_login() end
     if refresh_presence and name == "SKYNET_CLIENT_ACCOUNT" and data.state == "logged_in" then
         refresh_presence()
@@ -264,8 +275,9 @@ if transport_ok then
     local ok, result = pcall(function()
         local new_standings = dofile("Skynet/standings.lua")
         local new_presence = dofile("Skynet/presence.lua")
+        local new_sightings = dofile("Skynet/sightings.lua")
         return dofile("Skynet/session.lua")(transport, function() return Timer() end, emit, settings,
-            new_standings, json.null, function() return gkmisc.GetGameTime() end, appearance.CopyFields, new_presence)
+            new_standings, json.null, function() return gkmisc.GetGameTime() end, appearance.CopyFields, new_presence, new_sightings)
     end)
     if ok then session = result else report_error("Session load failed: " .. tostring(result)) end
 else
@@ -793,6 +805,36 @@ local function presence_command(args)
     if not id then report_error("Presence list not sent: " .. tostring(err)) end
 end
 
+local function sightings_command(args)
+    if not ready() then return end
+    if args[2] then
+        local sub = string.lower(args[2])
+        if sub == "refresh" and not args[3] then
+            local ok, err = session.RefreshSightings()
+            if not ok then report_error(err) else report("Refreshing sighting access") end
+        elseif sub == "probe" and not args[3] then
+            local players, sector = sighting_observer.Scan()
+            if not players then report_error(sector); return end
+            report("Confirmed local contacts (" .. #players .. "):")
+            for _, player in ipairs(players) do report_character("", player.name, player.id) end
+        else report_error("Usage: /skynet sightings [refresh | probe]") end
+        return
+    end
+    local data = session.GetSightings()
+    if data.state ~= "ready" then
+        report("Sightings: " .. data.state .. (data.reason and " - " .. data.reason or ""))
+        return
+    end
+    report("Sighting access: report " .. (data.can_report and "yes" or "no")
+        .. ", receive " .. (data.can_receive and "yes" or "no"))
+    if not data.can_receive then return end
+    report("Recent sightings (" .. #data.sightings .. ", last reported locations):")
+    for _, row in ipairs(data.sightings) do
+        report(row.name .. " - " .. row.sector_name .. " (" .. row.age_seconds
+            .. "s ago, seen by " .. row.observer.name .. ")")
+    end
+end
+
 local function help()
     report("/skynet server - Show server settings")
     report("/skynet server set <host> <port> - Save a new server")
@@ -813,6 +855,9 @@ local function help()
     report("/skynet settings refresh - Refresh plugin settings from the server")
     report("/skynet presence - List online alliance characters and sectors")
     report("/skynet presence refresh - Reload the live alliance roster")
+    report("/skynet sightings - List recent alliance sightings")
+    report("/skynet sightings refresh - Refresh sighting access")
+    report("/skynet sightings probe - List confirmed local contacts without sending a report")
     report("/skynet standing - Show alliance standings cache status")
     report("/skynet standing refresh - Reload the alliance standings cache")
     report("/skynet standing target - Show the current target's cached standing")
@@ -860,6 +905,10 @@ RegisterUserCommand("skynet", function(_, args)
     end
     if name == "presence" then
         presence_command(args)
+        return
+    end
+    if name == "sightings" then
+        sightings_command(args)
         return
     end
     if name == "standing" then
@@ -923,9 +972,24 @@ if session then
     end)
     if chat_ok then native_chat = chat_result
     else report_error("Native chat adapter unavailable") end
+    sighting_observer = dofile("Skynet/sighting_observer.lua")(session, function() return Timer() end,
+        function()
+            if unloading or not in_game or not already_in_game() then return end
+            local sector = GetCurrentSectorid()
+            if not valid_sector(sector) then return end
+            local id = GetCharacterID()
+            local account = session.GetAccount()
+            -- A local diagnostic can run without a Skynet login, but never
+            -- observe under a stale login for a different game character.
+            if account.state == "logged_in" and account.character.vo_character_id ~= id then return end
+            return sector, id
+        end, function(fn) ForEachPlayer(fn) end,
+        function(id) return GetPlayerName(id) end, function(name) return GetCharacterIDByName(name) end)
+
     local lifecycle = {}
     function lifecycle:UNLOAD_INTERFACE()
         unloading, in_game = true, false
+        sighting_observer.Reset()
         if native_chat then pcall(native_chat.StopGame) end
         if target_notice then target_notice.Stop() end
         if native_charinfo then native_charinfo.Stop() end
@@ -933,6 +997,7 @@ if session then
     end
     function lifecycle:PLAYER_LOGGED_OUT()
         in_game, auto_attempted = false, false
+        sighting_observer.Reset()
         if native_chat then pcall(native_chat.StopGame) end
         if target_notice then target_notice.Reset() end
         if native_charinfo then pcall(native_charinfo.Reset) end
@@ -949,17 +1014,24 @@ if session then
     function lifecycle:PLAYER_ENTERED_SECTOR()
         if native_chat and not unloading then pcall(native_chat.Resume) end
         maybe_auto_login()
+        sighting_observer.Schedule()
+    end
+    function lifecycle:PLAYER_LEFT_SECTOR()
+        sighting_observer.Schedule()
     end
     function lifecycle:TARGET_CHANGED()
         if target_notice and not unloading then target_notice.TargetChanged() end
     end
     function lifecycle:SECTOR_CHANGED(_, sector)
+        sighting_observer.Reset()
         refresh_presence(sector)
+        sighting_observer.Schedule()
         if target_notice then target_notice.Reset() end
         if native_charinfo then pcall(native_charinfo.Reset) end
     end
     function lifecycle:SECTOR_LOADED()
         refresh_presence()
+        sighting_observer.Schedule()
     end
     function lifecycle:CHARINFOMENU_TOGGLE()
         if native_charinfo and not unloading then pcall(native_charinfo.Toggle) end
@@ -973,6 +1045,7 @@ if session then
     RegisterEvent(lifecycle, "SERVER_DISCONNECTED")
     RegisterEvent(lifecycle, "PLAYER_ENTERED_GAME")
     RegisterEvent(lifecycle, "PLAYER_ENTERED_SECTOR")
+    pcall(RegisterEvent, lifecycle, "PLAYER_LEFT_SECTOR")
 
     local api = {
         version = 1,
@@ -985,6 +1058,7 @@ if session then
         GetStandings = session.GetStandings, GetStanding = session.GetStanding,
         RefreshStandings = session.RefreshStandings, ListPresence = session.ListPresence,
         GetPresence = session.GetPresence, RefreshPresence = session.RefreshPresence,
+        GetSightings = session.GetSightings, RefreshSightings = session.RefreshSightings,
         SetCredentials = session.SetCredentials, ClearCredentials = session.ClearCredentials,
         SetAutoLogin = set_auto_login,
         GetServer = session.GetServer, SetServer = session.SetServer,

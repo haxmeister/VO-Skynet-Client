@@ -27,6 +27,8 @@ its functions; they do not take a self argument.
 | `SkynetClient.GetPresence()` | A fresh copy of the current live alliance roster and its state |
 | `SkynetClient.RefreshPresence()` | true if a fresh subscription was queued, or nil and an error |
 | `SkynetClient.ListPresence()` | A local presence list request ID, or nil and an error |
+| `SkynetClient.GetSightings()` | A new snapshot of recent alliance sightings and grants |
+| `SkynetClient.RefreshSightings()` | Queues a fresh sighting access request |
 | `SkynetClient.GetStandings()` | Returns the current alliance cache status |
 | `SkynetClient.GetStanding(vo_character_id)` | Reads one target from the complete local cache |
 | `SkynetClient.RefreshStandings()` | Queues a fresh alliance standings list |
@@ -342,6 +344,49 @@ The generic `Request` API cannot send presence actions
 or reserve presence reply or event actions. Reporting location
 remains owned by the core, not UI plugins.
 
+### Alliance sightings
+
+Sightings are separate from live alliance presence. On a server that
+advertises `sighting_live: 1`, the core requests its two sighting grants
+after login. When reporting is allowed, it checks local contacts on
+sector load or change and player entry or exit. The 250 ms local timer
+combines nearby events; nothing polls the server. Event arguments are
+not treated as player IDs. The core uses `ForEachPlayer`,
+`GetPlayerName`, and `GetCharacterIDByName` to identify contacts.
+The local player, NPC names beginning with *, and ambiguous or
+unconfirmed IDs are skipped.
+
+Reports wait for the observer's sector to be acknowledged by
+`presence.update`. Only one report is sent at a time, and a contact
+is not sent repeatedly while it remains in the same sector. A new
+sector or scan replaces waiting contacts. The server independently
+checks `sighting_report` and `sighting_receive`.
+
+`GetSightings()` returns a fresh table, including `state`,
+`connection_id`, `character_id` when logged in, optional `reason`
+and `alliance_id`, and boolean `can_report` and `can_receive`.
+States are `not_logged_in`, `unsupported`, `loading`, `paused`,
+`ready` and `error`. The `sightings` field is a Lua array of up to
+256 recent reports, newest first. Each includes `name`,
+optional `vo_character_id`, `sector`, `sector_name`, `reported_at`
+(server Unix seconds), `age_seconds` (local seconds since receipt),
+and a copied `observer` table with Skynet ID, name and optional
+appearance fields. Reports with a VO ID replace older reports for
+that ID. Legacy reports are keyed by name. A report expires five
+minutes after receipt; no history is saved or replayed.
+
+Listen for `SKYNET_CLIENT_SIGHTINGS` on a report or
+`SKYNET_CLIENT_SIGHTING_ACCESS` on access changes. Call
+`GetSightings()` when rendering so expired reports are excluded.
+An access change, logout or disconnect clears the cache and
+waiting reports. `RefreshSightings()` may be used to check grants
+again. It clears existing sightings. The generic Request API
+cannot reserve sighting actions.
+
+`/skynet sightings` displays the current cache and grants.
+`/skynet sightings probe` lists locally confirmed contacts without
+making a report. It helps test the native APIs in the game.
+
 ### Alliance standings and warranties
 
 The core loads the complete alliance cache after game login, using the
@@ -501,6 +546,9 @@ be treated as read-only, including nested message tables.
 | `SKYNET_CLIENT_SETTINGS` | host, port, auto_connect, account (same safe fields as GetAccountSettings) after a successful local save |
 | `SKYNET_CLIENT_REMOTE_SETTINGS` | Same fields as GetRemoteSettings; a new snapshot after remote settings state changes |
 | `SKYNET_CLIENT_PRESENCE` | Same fields as GetPresence; roster or state changed |
+| `SKYNET_CLIENT_SIGHTING_ACCESS` | Same fields as GetSightings; access or state changed |
+| `SKYNET_CLIENT_SIGHTINGS` | Same fields as GetSightings; a report was received |
+| `SKYNET_CLIENT_SIGHTING_ERROR` | reason when a report could not be sent or was rejected |
 | `SKYNET_CLIENT_STANDINGS` | Same fields as GetStandings; cache state or revision changed |
 | `SKYNET_CLIENT_STATE` | state, connection_id, host, port, pending, auto_connect, account_state; reason and failed on disconnect |
 | `SKYNET_CLIENT_ACCOUNT` | state, connection_id, player and character when known, optional reason |

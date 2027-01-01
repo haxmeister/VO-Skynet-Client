@@ -1,7 +1,7 @@
 -- One persistent transport. All timeouts belong to a particular
 -- connection or request; callbacks from old timers cannot affect new ones.
 -- The wire protocol has no request IDs yet.
-return function(Transport, make_timer, emit, settings, new_standings, json_null, read_clock, copy_appearance, new_presence)
+return function(Transport, make_timer, emit, settings, new_standings, json_null, read_clock, copy_appearance, new_presence, new_sightings)
     local session = {}
     local active, stopped = nil, false
     local connection_id, request_id = 0, 0
@@ -12,6 +12,8 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
     local presence_update, presence_update_reply = "presence.update", "presence.update_result"
     local presence_list, presence_list_reply = "presence.list", "presence.list_result"
     local presence_subscribe, presence_subscribe_reply = "presence.subscribe", "presence.subscribe_result"
+    local sighting_access, sighting_access_reply = "sighting.access", "sighting.access_result"
+    local sighting_report, sighting_report_reply = "sighting.report", "sighting.report_result"
 
     local function notify(name, data)
         -- Other plugins must not be able to break the transport by throwing.
@@ -297,6 +299,56 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
         return true
     end
 
+    local function sighting_snapshot(attempt)
+        local logged_in = attempt and attempt.account_state == "logged_in"
+        local cache = logged_in and attempt.sightings
+        local data = cache and cache.Snapshot() or {state = logged_in and "unsupported" or "not_logged_in",
+            can_report = false, can_receive = false, sightings = {}}
+        data.connection_id = attempt and attempt.id or nil
+        if logged_in then data.character_id = attempt.character.id end
+        return data
+    end
+
+    function session.GetSightings() return sighting_snapshot(active) end
+
+    local function sighting_changed(attempt, access)
+        notify(access and "SIGHTING_ACCESS" or "SIGHTINGS", sighting_snapshot(attempt))
+    end
+
+    local function queue_sightings(attempt, retry)
+        if active ~= attempt or attempt.account_state ~= "logged_in" or not attempt.sighting_supported then return end
+        attempt.sightings = new_sightings(json_null, read_clock, copy_appearance, retry and "loading" or "paused")
+        attempt.sighting_wanted = retry
+        sighting_changed(attempt, true)
+    end
+
+    function session.RefreshSightings()
+        local attempt = active
+        if not attempt or attempt.account_state ~= "logged_in" then return nil, "Log in to Skynet first" end
+        if not attempt.sighting_supported then return nil, "Server does not support automatic sightings" end
+        queue_sightings(attempt, true)
+        maybe_refresh(attempt)
+        return true
+    end
+
+    function session.CanReportSightings()
+        return active and active.account_state == "logged_in" and active.sightings
+            and active.sightings.CanReport()
+    end
+
+    function session.SuspendSightings()
+        if session.CanReportSightings() then active.sightings.Suspend() end
+    end
+
+    function session.ObserveSightings(sector, players)
+        local attempt = active
+        if not session.CanReportSightings() or not attempt.presence
+            or attempt.presence.desired ~= sector then return end
+        attempt.sightings.Sector(sector)
+        attempt.sightings.Observe(sector, players)
+        maybe_refresh(attempt)
+    end
+
     local function result(attempt, request, received, message, reason)
         -- Presence results belong to the login that requested them. The
         -- server may finish authorizing a list after logout or a new login.
@@ -334,6 +386,8 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
         local had_account = attempt.account_state ~= "logged_out"
         local had_remote = attempt.remote ~= nil
         local had_standings = attempt.standings ~= nil
+        local had_sightings = attempt.sighting_supported
+        attempt.sightings, attempt.sighting_supported, attempt.sighting_wanted = nil, nil, false
         local had_presence = attempt.presence_supported
         attempt.live_presence, attempt.presence_supported, attempt.presence_wanted = nil, nil, false
         attempt.standings, attempt.presence = nil, nil
@@ -348,6 +402,7 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
         if had_remote then remote_changed(attempt) end
         if had_standings then standings_changed(attempt) end
         if had_presence then presence_changed(attempt) end
+        if had_sightings then sighting_changed(attempt, true) end
         for _, request in pairs(pending) do
             result(attempt, request, false, nil, reason)
         end
@@ -401,7 +456,10 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
             attempt.presence = {reported = json_null}
             attempt.presence_supported = (message.presence_live == 1 or message.presence_live == true)
                 and type(new_presence) == "function"
+            attempt.sighting_supported = (message.sighting_live == 1 or message.sighting_live == true)
+                and type(new_sightings) == "function"
         elseif success then
+            attempt.sightings, attempt.sighting_supported, attempt.sighting_wanted = nil, nil, false
             attempt.presence = nil
             attempt.live_presence, attempt.presence_supported, attempt.presence_wanted = nil, nil, false
             attempt.account_state, attempt.player, attempt.character = "logged_out", nil, nil
@@ -456,6 +514,10 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
                             attempt.remote = {state = "loading"}
                             attempt.remote_wanted = true
                             attempt.standings = new_standings(json_null, read_clock)
+                            if attempt.sighting_supported then
+                                attempt.sightings = new_sightings(json_null, read_clock, copy_appearance)
+                                attempt.sighting_wanted = true
+                            end
                             if attempt.presence_supported then
                                 attempt.live_presence = new_presence(json_null, copy_appearance)
                                 attempt.presence_wanted = true
@@ -482,9 +544,21 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
                             end
                             if active == attempt and attempt.account_state == "logged_in"
                                 and attempt.presence_supported then presence_changed(attempt) end
+                            if active == attempt and attempt.account_state == "logged_in"
+                                and attempt.sighting_supported then sighting_changed(attempt, true) end
                         end
                         if canceled_standings then result(attempt, canceled_standings, false, nil, "logged out") end
                         if canceled then result(attempt, canceled, false, nil, "logged out") end
+                    elseif request.sighting_cache then
+                        if attempt.account_state == "logged_in" and attempt.sightings == request.sighting_cache then
+                            if action == sighting_access_reply then
+                                attempt.sightings.Apply(message)
+                                sighting_changed(attempt, true)
+                            elseif message.ok ~= 1 and message.ok ~= true then
+                                -- Report failure is diagnostic, not a retry loop.
+                                notify("SIGHTING_ERROR", {reason = message.error or "Report rejected"})
+                            end
+                        end
                     elseif request.presence_cache then
                         if attempt.account_state == "logged_in" and attempt.character == request.presence_character
                             and attempt.live_presence == request.presence_cache then
@@ -517,6 +591,11 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
                             notify("PRESENCE_ERROR", {connection_id = attempt.id, reason = err})
                         end
                     end
+                elseif action == "sighting.invalidated" then
+                    queue_sightings(attempt, message.retry == 1 or message.retry == true)
+                elseif action == "sighting.reported" then
+                    if attempt.account_state == "logged_in" and attempt.sightings
+                        and attempt.sightings.Reported(message) then sighting_changed(attempt, false) end
                 elseif action == "presence.invalidated" then
                     -- Only retry on the server's settlement notification.
                     queue_presence(attempt, message.retry == 1 or message.retry == true)
@@ -581,7 +660,7 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
 
     -- The caller names the expected reply. Local IDs are not sent on the
     -- wire. At most one request may wait for a particular action.
-    request_message = function(message, reply_action, identity, remote_character, standing_token, presence_character, presence_sector, presence_cache)
+    request_message = function(message, reply_action, identity, remote_character, standing_token, presence_character, presence_sector, presence_cache, sighting_cache)
         local attempt = active
         if not attempt or attempt.state ~= "connected" then
             return nil, "not connected"
@@ -599,7 +678,7 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
             id = request_id, action = message.action, reply = reply_action, timer = timer,
             identity = identity, remote_character = remote_character, standing_token = standing_token,
             presence_character = presence_character, presence_sector = presence_sector,
-            presence_cache = presence_cache,
+            presence_cache = presence_cache, sighting_cache = sighting_cache,
             vo_character_id = identity == "login" and message.vo_character_id or nil,
         }
         attempt.pending[reply_action] = request
@@ -631,6 +710,11 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
                 if active ~= attempt or attempt.pending[reply_action] ~= request then
                     return request.id
                 end
+                if attempt.sighting_supported then
+                    attempt.sightings, attempt.sighting_wanted = nil, false
+                    sighting_changed(attempt, true)
+                    if active ~= attempt or attempt.pending[reply_action] ~= request then return request.id end
+                end
                 if attempt.presence_supported then
                     attempt.live_presence, attempt.presence_wanted = nil, false
                     presence_changed(attempt)
@@ -654,6 +738,7 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
                     standings_changed(attempt)
                     queue_remote(attempt)
                     if attempt.presence_supported then queue_presence(attempt, true) end
+                    if attempt.sighting_supported then queue_sightings(attempt, true) end
                     maybe_refresh(attempt)
                 end
                 return nil, "could not send account request"
@@ -687,6 +772,7 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
             return nil, "Invalid sector ID"
         end
         attempt.presence.desired = sector or json_null
+        if attempt.sightings then attempt.sightings.Sector(sector) end
         return maybe_presence(attempt)
     end
 
@@ -732,6 +818,35 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
         end
         if active ~= attempt or attempt.account_state ~= "logged_in" then return end
         for _ in pairs(attempt.pending) do return end
+        if attempt.sighting_wanted and attempt.sightings then
+            local cache = attempt.sightings
+            attempt.sighting_wanted = false
+            local id, err = request_message({action = sighting_access}, sighting_access_reply,
+                nil, nil, nil, nil, nil, nil, cache)
+            if id then return end
+            if active ~= attempt or attempt.account_state ~= "logged_in" then return end
+            if attempt.sightings == cache then
+                cache.Fail(err or "Could not request sighting access")
+                sighting_changed(attempt, true)
+            end
+        end
+        if active ~= attempt or attempt.account_state ~= "logged_in" then return end
+        for _ in pairs(attempt.pending) do return end
+        -- Send only while the observed sector matches the acknowledged own
+        -- location. One report at a time; newer observations replace the queue.
+        if attempt.sightings and attempt.presence and attempt.presence.desired == attempt.presence.reported then
+            local cache = attempt.sightings
+            local message = cache.NextReport(attempt.presence.reported)
+            if message then
+                local id, err = request_message(message, sighting_report_reply,
+                    nil, nil, nil, nil, nil, nil, cache)
+                if id then return end
+                if active ~= attempt or attempt.account_state ~= "logged_in" then return end
+                notify("SIGHTING_ERROR", {reason = err or "Could not send sighting"})
+            end
+        end
+        if active ~= attempt or attempt.account_state ~= "logged_in" then return end
+        for _ in pairs(attempt.pending) do return end
         local cache = attempt.standings
         if not cache then return end
         local message, token = cache.NextRequest()
@@ -772,6 +887,11 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
             or reply_action == presence_subscribe_reply or reply_action == "presence.changed"
             or reply_action == "presence.invalidated" then
             return nil, "Use the presence API"
+        end
+        if (type(message) == "table" and (message.action == sighting_access or message.action == sighting_report))
+            or reply_action == sighting_access_reply or reply_action == sighting_report_reply
+            or reply_action == "sighting.invalidated" or reply_action == "sighting.reported" then
+            return nil, "Use the sightings API"
         end
         if type(message) == "table" and (message.action == "settings.set"
             or message.action == "private.settings.set") then
