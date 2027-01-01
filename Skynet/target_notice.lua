@@ -1,7 +1,7 @@
 -- Local-only intelligence for a confirmed player target.
 -- VO may raise TARGET_CHANGED before target info has settled. Coalesce
 -- rapid changes with a short one-shot delay and at most one local retry.
--- A live native HUD label replaces automatic chat when available.
+-- A live native HUD group replaces automatic chat when available.
 return function(session, resolve_target, report, make_timer, hud)
     local notice = {}
     local observing, settled, timer, timer_kind, generation, last = false, false, nil, nil, 0, nil
@@ -81,16 +81,16 @@ return function(session, resolve_target, report, make_timer, hud)
         -- Never display raw IDs or notes in the native target panel.
         local entry, err = session.GetStanding(id)
         if err then hide(); return end
-        local message, signature, hud_text, standing
+        local message, signature, standing, warranty_text
         if entry then
             if entry.effective_standing == "protected" then
                 message = "PROTECTED (~" .. string.format("%.0f", entry.warranty_remaining_seconds) .. "s remaining)"
                 signature = "protected:" .. tostring(entry.warranty_expires_at)
-                hud_text, standing = "Warranty " .. duration(entry.warranty_remaining_seconds), "protected"
+                standing, warranty_text = "protected", duration(entry.warranty_remaining_seconds)
             elseif entry.effective_standing and entry.effective_standing ~= "unknown" then
                 message = string.upper(entry.effective_standing)
                 signature = entry.effective_standing
-                hud_text, standing = message, entry.effective_standing
+                standing = entry.effective_standing
             elseif entry.warranty_expires_at and not entry.effective_standing then
                 message = "warranty status unavailable"
                 if entry.standing then message = message .. " (base " .. string.upper(entry.standing) .. ")" end
@@ -102,8 +102,8 @@ return function(session, resolve_target, report, make_timer, hud)
             and last.connection == scope.connection_id and last.character == scope.character_id
             and last.alliance == scope.alliance_id and last.signature == signature
         local surface = "chat"
-        if hud and hud_text then
-            local shown, result = pcall(hud.Show, hud_text, standing)
+        if hud and standing then
+            local shown, result = pcall(hud.Show, standing, warranty_text)
             if shown and result == true then
                 surface = "hud"
                 -- One local timer only while displaying an active warranty.

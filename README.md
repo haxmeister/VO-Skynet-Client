@@ -299,10 +299,14 @@ on logout, disconnection or loss of access.
 
 When **Show target standing** is enabled for your character on the
 website, known player targets show their standing in the native flight
-HUD, just below the ship type. Active warranties display a local
-countdown (for example, `Skynet: Warranty 00:02:00`). The label uses the
-game's target font and hides when there is no known standing or active
-warranty. It does not replace the game's existing rows.
+HUD, below the ship type in a separate SKYNET section. The heading is
+amber, the standing uses its usual color, and active warranties show
+a local countdown (for example, `Warranty: 00:02:00`). Protection
+takes precedence over the base standing. The section uses the game's
+target font, including the blank separator line. The countdown row is
+shown only while a warranty is active. The whole section hides when
+there is no known standing or active warranty. It does not replace
+or change the game's existing rows.
 
 If the native HUD is not available or has an unfamiliar layout, the
 plugin uses the existing short chat notice, such as

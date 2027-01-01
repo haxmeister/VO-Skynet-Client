@@ -51,6 +51,10 @@ local iup = {
         attrs[w].font, attrs[w].fgcolor, attrs[w].expand = opts.font, opts.fgcolor, opts.expand
         return w
     end,
+    vbox = function(opts)
+        changed("vbox")
+        return widget("vbox", nil, (table.unpack or unpack)(opts))
+    end,
     Append = function(p, w)
         changed("append")
         local d, c = native(p), native(w)
@@ -72,59 +76,76 @@ local iup = {
     Destroy = function(w)
         changed("destroy")
         assert(not native(w).parent)
-        attrs[w].destroyed = true
+        local function destroy_tree(d)
+            for _, child in ipairs(d) do destroy_tree(native(child)) end
+            d.destroyed = true
+        end
+        destroy_tree(native(w))
     end,
 }
 local run, env = restricted({iup = iup})
 local hud = run("Skynet/native_target.lua")(function() return in_game end)
-assert(#changes == 0 and not hud.Show("ALLY", "ally"))
+assert(#changes == 0 and not hud.Show("ally"))
 local native_hud, panel, rows, frame = screen("15.542857142857")
 env.HUD = native_hud
 in_game = false
-assert(not hud.Show("ALLY", "ally") and #changes == 0)
+assert(not hud.Show("ally") and #changes == 0)
 in_game = true
-assert(hud.Show("ALLY", "ally"))
-local label = attrs[panel].dynamic[1]
-assert(label and panel[6] == nil and label.font == native_hud.targetshiptype.font)
-assert(label.title == "Skynet: ALLY" and label.visible == "YES")
-assert(label.fgcolor == "116 222 134")
+assert(hud.Show("ally"))
+local group = assert(attrs[panel].dynamic[1])
+local spacer, heading, status, warranty = group[1], group[2], group[3], group[4]
+assert(panel[6] == nil and native(group).class == "vbox")
+assert(spacer.title == " " and heading.title == "SKYNET" and heading.fgcolor == "255 180 85")
+for i = 1, 4 do assert(group[i].font == native_hud.targetshiptype.font and native(group[i]).parent == group) end
+assert(status.title == "Standing: Ally" and group.visible == "YES")
+assert(status.fgcolor == "116 222 134")
+assert(warranty.title == "" and warranty.visible == "NO")
 assert(attrs[frame].rastersize == "256x88")
 local n = #changes
-assert(hud.Show("ALLY", "ally") and #changes == n)
+assert(hud.Show("ally") and #changes == n)
 hud.Hide()
-assert(label.title == "" and label.visible == "NO" and #attrs[panel].dynamic == 1)
-assert(hud.Show("Warranty 00:01:00", "protected"))
-assert(label.title == "Skynet: Warranty 00:01:00" and label.visible == "YES")
-assert(label.fgcolor == "255 180 85")
+assert(status.title == "" and warranty.title == "" and group.visible == "NO" and #attrs[panel].dynamic == 1)
+assert(hud.Show("protected", "00:01:00"))
+assert(status.title == "Standing: Protected" and group.visible == "YES")
+assert(status.fgcolor == "255 180 85")
+assert(warranty.title == "Warranty: 00:01:00" and warranty.visible == "YES")
+n = #changes
+assert(hud.Show("protected", "00:00:59"))
+assert(warranty.title == "Warranty: 00:00:59" and #changes == n + 1)
+assert(attrs[panel].dynamic[1] == group)
 native_hud.targetshiptype.font = "18.731707317073"
-assert(hud.Show("KOS", "kos") and label.font == "18.731707317073")
+assert(hud.Show("kos") and status.title == "Standing: KOS")
+for i = 1, 4 do assert(group[i].font == "18.731707317073") end
+assert(warranty.title == "" and warranty.visible == "NO")
+assert(heading.fgcolor == "255 180 85" and status.fgcolor == "255 98 98")
 for i = 1, 5 do assert(panel[i] == rows[i]) end
 
 -- Rebuild: replace all native handles; no read of the old handles.
-local old_label = label
+local old_group = group
 native_hud, panel, rows, frame = screen("12.5")
-attrs[old_label].destroyed = true
+attrs[old_group].destroyed = true
 env.HUD = native_hud
-assert(hud.Show("NEUTRAL", "neutral"))
-label = attrs[panel].dynamic[1]
-assert(label and label ~= old_label and label.font == "12.5")
+assert(hud.Show("neutral"))
+group = attrs[panel].dynamic[1]
+assert(group and group ~= old_group and group[3].font == "12.5")
 hud.Stop()
-assert(#attrs[panel].dynamic == 0 and attrs[label].destroyed)
+assert(#attrs[panel].dynamic == 0 and attrs[group].destroyed)
+for i = 1, 4 do assert(attrs[group[i]].destroyed) end
 for i = 1, 5 do assert(panel[i] == rows[i]) end
 
 -- A temporarily hidden/replaced HUD can return without adding a
 -- second dynamic label. Hide before changing contexts, as on target change.
 native_hud, panel = screen("15.5")
 env.HUD = native_hud
-assert(hud.Show("ALLY", "ally"))
+assert(hud.Show("ally"))
 local first_hud, first_panel, first_label = native_hud, panel, attrs[panel].dynamic[1]
 hud.Hide()
 native_hud, panel = screen("18.7")
 env.HUD = native_hud
-assert(hud.Show("KOS", "kos"))
+assert(hud.Show("kos"))
 hud.Hide()
 env.HUD = first_hud
-assert(hud.Show("NEUTRAL", "neutral"))
+assert(hud.Show("neutral"))
 assert(#attrs[first_panel].dynamic == 1 and attrs[first_panel].dynamic[1] == first_label)
 hud.Stop()
 env.HUD = native_hud
@@ -134,23 +155,49 @@ hud.Stop()
 native_hud, panel = screen(nil)
 env.HUD = native_hud
 n = #changes
-assert(not hud.Show("ALLY", "ally") and #changes == n)
+assert(not hud.Show("ally") and #changes == n)
 native_hud, panel = screen("15.5")
 env.HUD = native_hud
 attrs[panel][6] = widget("label", "Other plugin")
-assert(not hud.Show("ALLY", "ally") and #changes == n)
+assert(not hud.Show("ally") and #changes == n)
 
 -- Mapping failure rolls back the empty plugin-owned label.
 native_hud, panel = screen("15.5")
 env.HUD = native_hud
 local map = iup.Map
 iup.Map = function(w) assert(native(w).parent); changed("map-fail"); return false end
-assert(not hud.Show("ALLY", "ally") and #attrs[panel].dynamic == 0)
+assert(not hud.Show("ally") and #attrs[panel].dynamic == 0)
 iup.Map = map
-assert(hud.Show("ALLY", "ally"))
-label = attrs[panel].dynamic[1]
+assert(hud.Show("ally"))
+group = attrs[panel].dynamic[1]
 hud.Stop()
-assert(attrs[label].destroyed and invalid == 0)
+assert(attrs[group].destroyed and invalid == 0)
+
+-- Missing vbox constructor must select the chat fallback without edits.
+native_hud, panel = screen("15.5")
+env.HUD = native_hud
+local vbox = iup.vbox
+iup.vbox = nil
+n = #changes
+assert(not hud.Show("ally") and #changes == n)
+iup.vbox = vbox
+
+-- Failed ownership verification during off-HUD construction never appends.
+iup.vbox = function() return widget("vbox", nil) end
+assert(not hud.Show("ally") and #attrs[panel].dynamic == 0)
+n = #changes
+assert(not hud.Show("ally") and #changes == n, "do not retry uncertain construction")
+iup.vbox = vbox
+native_hud, panel = screen("15.5")
+env.HUD = native_hud
+
+-- Invalid protected text must clear the entire previous display.
+assert(hud.Show("protected", "00:00:10"))
+group = attrs[panel].dynamic[1]
+assert(not hud.Show("protected"))
+assert(group.visible == "NO" and group[3].title == "" and group[4].title == "")
+hud.Stop()
+assert(attrs[group].destroyed and invalid == 0)
 
 for _, saved in ipairs(handles) do
     debug.setmetatable(saved[1], saved[2])
@@ -183,9 +230,9 @@ local function make_timer()
     return t
 end
 local surface = {
-    Show = function(text, standing)
+    Show = function(standing, warranty)
         if not available then return false end
-        displayed = {text, standing}
+        displayed = {standing, warranty}
         shown[#shown + 1] = displayed
         return true
     end,
@@ -203,16 +250,16 @@ end
 notice.TargetChanged()
 assert(not displayed)
 fire(125)
-assert(displayed[1] == "ALLY" and #reports == 0)
+assert(displayed[1] == "ally" and #reports == 0)
 entry = {effective_standing = "protected", warranty_remaining_seconds = 60, warranty_expires_at = 100}
 notice.StateChanged()
-assert(displayed[1] == "Warranty 00:01:00")
+assert(displayed[1] == "protected" and displayed[2] == "00:01:00")
 entry.warranty_remaining_seconds = 59
 fire(1000)
-assert(displayed[1] == "Warranty 00:00:59")
+assert(displayed[1] == "protected" and displayed[2] == "00:00:59")
 entry = {effective_standing = "kos", standing = "kos", warranty_remaining_seconds = 0}
 fire(1000)
-assert(displayed[1] == "KOS" and #reports == 0)
+assert(displayed[1] == "kos" and #reports == 0)
 entry = {effective_standing = "protected", warranty_remaining_seconds = 1, warranty_expires_at = 200}
 notice.StateChanged()
 local stale = timers[#timers]
@@ -224,7 +271,7 @@ assert(not displayed)
 scope.state = "ready"
 entry = {effective_standing = "ally"}
 notice.StateChanged()
-assert(displayed[1] == "ALLY")
+assert(displayed[1] == "ally")
 -- Target changes hide immediately, including unknown/nonplayer targets.
 current_name, current_id, entry = nil, nil, nil
 notice.TargetChanged()
@@ -244,14 +291,14 @@ assert(#reports == count)
 available = true
 notice.TargetChanged()
 fire(125)
-assert(displayed[1] == "KOS" and #reports == count)
+assert(displayed[1] == "kos" and #reports == count)
 settings.character.show_target_standing = false
 notice.StateChanged()
 assert(not displayed)
 settings.character.show_target_standing = true
 notice.StateChanged()
 fire(125)
-assert(displayed[1] == "KOS")
+assert(displayed[1] == "kos")
 -- If a new target arrives during a cache refresh, wait for the same
 -- target-settling delay when the cache becomes ready.
 scope.state = "loading"
@@ -264,7 +311,7 @@ scope.state = "ready"
 notice.StateChanged()
 assert(not displayed)
 fire(125)
-assert(displayed[1] == "ALLY")
+assert(displayed[1] == "ally")
 
 -- A failed warranty timer may not leave an outdated protected display.
 entry = {effective_standing = "protected", warranty_remaining_seconds = 5, warranty_expires_at = 300}
