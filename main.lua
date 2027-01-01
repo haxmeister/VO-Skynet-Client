@@ -207,6 +207,8 @@ local function emit(name, data)
     end
     if native_charinfo and (name == "SKYNET_CLIENT_REMOTE_SETTINGS" or name == "SKYNET_CLIENT_STANDINGS") then
         pcall(native_charinfo.StateChanged)
+    elseif native_charinfo and name == "SKYNET_CLIENT_REQUEST_RESULT" then
+        pcall(native_charinfo.RequestResult,data)
     end
 end
 
@@ -809,8 +811,9 @@ if session then
     if ok_notice then target_notice = result
     else report_error("Target notifications unavailable: " .. tostring(result)) end
     local charinfo_ok, charinfo_result = pcall(function()
+        local edits = dofile("Skynet/charinfo_edits.lua")(session)
         return dofile("Skynet/native_charinfo.lua")(session, function() return Timer() end,
-            function() return in_game and not unloading end)
+            function() return in_game and not unloading end, edits, report_error)
     end)
     if charinfo_ok then native_charinfo = charinfo_result
     else report_error("Native character info adapter unavailable") end

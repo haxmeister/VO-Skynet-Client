@@ -369,15 +369,32 @@ The game transport is plain TCP, not TLS. Someone who intercepts it can
 read game credentials and messages. Never use your website password, VO
 password or a password from another service as a Skynet game password.
 
-The same setting also enables a read-only SKYNET section in VO's
-native character information window (K). It uses the character shown
-in that window, not the current flight target. A confirmed player
-in radar range shows the base standing and remaining warranty in
-the game's own dark subframe. It may show Unknown or None only
-when the local alliance cache is ready. It hides for NPCs, unsafe
-identity matches, unavailable data, or a disabled setting. The
-existing buttons and data are unchanged. Editing in this window
-and the native warranty duration chooser are not enabled yet.
+The same setting also enables a SKYNET section in VO's native
+character information window (K). It uses the character shown in
+that window, not the current flight target. A confirmed player in
+radar range shows the base standing and remaining warranty in the
+game's own dark subframe. It may show Unknown or None only when the
+local alliance cache is ready. It hides for NPCs, unsafe identity
+matches, unavailable data, or a disabled setting. The game's own
+buttons and data are unchanged.
+
+Authorized alliance members can use Ally, Neutral, KOS and Clear
+to edit the base standing. These buttons do not change a warranty.
+Clear also removes the standing note; the other three preserve it.
+Grant... opens a small native amount and unit chooser under the
+warranty row. Choose a positive whole number of seconds, minutes,
+hours or days, then confirm. This adds time to active protection,
+or starts a new warranty. Cancel sends nothing. Revoke removes the
+warranty without changing the base standing.
+
+The editor checks the alliance's permissions with an alliance status
+request when needed. It does not request standings for each target.
+Buttons stay disabled until the appropriate permission is known,
+and each edit checks the displayed character and current alliance
+again. The server confirms and authorizes each write. The displayed
+values change when the local cache receives the server's update.
+If the native editing controls are unavailable, the read-only
+section can still work.
 
 Chat messages have an orange [Skynet] label, white normal text, and red
 error text. This uses VO's existing chat window, not RmlUi or IUP.

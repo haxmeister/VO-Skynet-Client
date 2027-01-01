@@ -346,21 +346,41 @@ native flight HUD, it owns one extra label below the ship type, using
 the current native font. The original game rows are unchanged. The
 label hides on target change, unknown targets, or loss of access.
 
-The same preference enables the optional read-only native K
-character-info section. VO's CHARINFOMENU_TOGGLE event schedules
+The same preference enables the optional native K character-info
+section. VO's CHARINFOMENU_TOGGLE event schedules
 a short local refresh. The section confirms the title's identity
 using the permanent ID, reverse name lookup, matching guild tag
 when present, and radar agreement. It does not rely on the current
 flight target. Character identity outside radar range is not yet
 supported. The panel uses the existing native styled subframe and
 shows the base standing independently of the warranty. It reads
-only a ready cache for the current login and does not send RPCs.
-One timer checks the open dialog and updates the countdown locally;
+only a ready cache for the current login, with no per-target
+standing RPCs. One timer checks the open dialog and updates the countdown locally;
 it stops when the dialog closes, the game ends, or the interface
 unloads. A failed layout check or unavailable access clears any
 verified visible owned section. The original native controls remain
-unchanged. The K panel is read-only for now; editing and the
-duration selector are a later step.
+unchanged.
+
+When the native editing widgets are available, the K adapter requests
+`alliance.status` to learn the two independent edit permissions.
+The snapshot belongs to the current connection, selected character
+and alliance, and is discarded when access or cache readiness changes.
+It is not a per-target or countdown request. The server still
+authorizes every write. The buttons use the same existing
+`standing.set`, `standing.remove`, `warranty.grant`, and
+`warranty.revoke` actions as the commands. Choosing a base standing
+preserves the last cached note. Clear removes the base standing and
+note only. Revoke removes the warranty only.
+
+Grant... expands a native amount/unit control in the owned panel.
+Opening or canceling it sends nothing. Confirmation validates a
+positive whole duration (1-315360000 seconds per grant) and rechecks
+the exact displayed character and current alliance. If the identity,
+login, or access has changed, confirmation cannot edit a new target.
+All edits wait for pending requests to finish and use server-confirmed
+cache updates rather than optimistic data. A failed or uncertain
+grant is never retried automatically. The native chooser is optional;
+if it cannot be created, the grant button remains disabled.
 
 An active warranty uses a one-second local timer to update the
 display. After expiration, the base standing is displayed if known.

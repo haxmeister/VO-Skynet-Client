@@ -263,6 +263,213 @@ adapter.Toggle()
 assert(#timers==previous)
 api.stationsubsubframebg=wrapper
 adapter.Stop()
+-- Exercise the real editor together with the native adapter.
+api.hbox=function(opts)
+    return widget("hbox",nil,(table.unpack or unpack)(opts))
+end
+api.fill=function() return widget("fill") end
+api.stationbutton=function(opts)
+    local w=widget("button",opts.title)
+    local d=attrs[w]
+    d.action,d.active,d.expand=opts.action,opts.active,opts.expand
+    d.rastersize=(60+#opts.title*3).."x28"
+    d.size=d.rastersize
+    return w
+end
+api.text=function(opts)
+    local w=widget("text")
+    attrs[w].value=opts.value
+    return w
+end
+api.list=function(opts)
+    assert(opts.dropdown=="YES" and opts[1]=="Seconds" and opts[2]=="Minutes"
+        and opts[3]=="Hours" and opts[4]=="Days")
+    local w=widget("list")
+    attrs[w].value=opts.value
+    return w
+end
+local requests,errors,pending_count={},{},0
+session.Status=function()
+    return {account_state=account.state,connection_id=account.connection_id,pending=pending_count}
+end
+session.Request=function(fields,reply)
+    assert(pending_count==0,"concurrent request")
+    local req={fields=fields,reply=reply,id=#requests+1}
+    requests[#requests+1]=req
+    pending_count=1
+    return req.id
+end
+local function editor_adapter()
+    local editor=run("Skynet/charinfo_edits.lua")(session)
+    local a=run("Skynet/native_charinfo.lua")(session,make_timer,function() return in_game end,
+        editor,function(msg) errors[#errors+1]=msg end)
+    return a,editor
+end
+local function permission_reply(a,perms,id,alliance)
+    pending_count=0
+    a.RequestResult({action="alliance.status",request_id=id or requests[#requests].id,
+        connection_id=scope.connection_id,received=true,
+        message={ok=1,alliance={id=alliance or scope.alliance_id,permissions=perms}}})
+end
+local editor
+adapter,editor=editor_adapter()
+assert(editor.Duration("1","1")==1 and editor.Duration("2","2")==120
+    and editor.Duration("2",3)==7200 and editor.Duration("1","4")==86400)
+assert(editor.Duration("3650","4")==315360000 and not editor.Duration("3651","4"))
+for _,bad in ipairs({"0","-1","1.5"," 1","1e3","9999999999","315360001",""}) do
+    assert(not editor.Duration(bad,"1"))
+end
+assert(not editor.Duration("1","5") and not editor.Duration("1","2.5"))
+menu,column,title,close,heading,factions=screen("Information for [TAG] First Pilot")
+env.CharInfoMenu=menu
+attrs[menu].visible="YES"
+entries[101]={standing="kos",note="Keep this note",effective_standing="kos"}
+adapter.Toggle()
+tick()
+group=assert(attrs[column].dynamic[1])
+content=group[2][1]
+local ally,neutral,kos,clear=content[3][1],content[3][2],content[4][1],content[4][2]
+local grant,revoke=content[7][1],content[7][2]
+local chooser=content[8]
+local amount,unit=chooser[2][1],chooser[2][2]
+local confirm,cancel=chooser[4][1],chooser[4][2]
+assert(chooser.visible=="NO" and ally.active=="NO" and grant.active=="NO")
+assert(ally.title=="Ally" and neutral.title=="Neutral" and kos.title=="KOS" and clear.title=="Clear")
+assert(grant.title=="Grant..." and revoke.title=="Revoke")
+for _,b in ipairs({ally,neutral,kos,clear,grant,revoke}) do
+    assert(b.rastersize==ally.rastersize and b.expand=="HORIZONTAL")
+end
+assert(#requests==1 and requests[1].fields.action=="alliance.status")
+tick()
+assert(#requests==1) -- permission fetch is not a per-target or per-tick request
+permission_reply(adapter,{[0]=2,"standing_read","standing_write"})
+tick()
+assert(ally.active=="YES" and grant.active=="NO" and revoke.active=="NO")
+grant.action()
+assert(#requests==1 and chooser.visible=="NO")
+ally.action()
+assert(#requests==2 and requests[2].fields.action=="standing.set"
+    and requests[2].fields.vo_character_id==101 and requests[2].fields.name=="First Pilot"
+    and requests[2].fields.standing=="ally" and requests[2].fields.note=="Keep this note")
+assert(content[2].title=="Standing: KOS") -- no optimistic cache change
+kos.action()
+assert(#requests==2)
+pending_count=0
+entries[101].standing,entries[101].effective_standing="ally","ally"
+scope.revision=scope.revision+1
+adapter.StateChanged()
+assert(content[2].title=="Standing: Ally" and ally.active=="YES" and #requests==2)
+
+-- Permission invalidation clears the group and a previously fetched
+-- permission snapshot. New standing cache requires a new status read.
+scope.state="loading"
+adapter.StateChanged()
+assert(group.visible=="NO")
+scope.state="ready"
+adapter.StateChanged()
+assert(#requests==3 and requests[3].fields.action=="alliance.status")
+permission_reply(adapter,{[0]=3,"standing_read","standing_write","warranty_write"})
+tick()
+assert(grant.active=="YES" and revoke.active=="YES" and ally.active=="YES")
+
+-- Grant... opens a chooser without sending a write. Confirm converts
+-- the selected unit to seconds; Cancel and invalid values never send.
+grant.action()
+assert(chooser.visible=="YES" and amount.value=="1" and unit.value=="3" and #requests==3)
+amount.value="0"
+confirm.action()
+assert(#requests==3 and chooser.visible=="YES")
+cancel.action()
+assert(chooser.visible=="NO" and #requests==3)
+grant.action()
+assert(amount.value=="1" and unit.value=="3")
+amount.value,unit.value="2","3"
+confirm.action()
+assert(#requests==4 and requests[4].fields.action=="warranty.grant"
+    and requests[4].fields.vo_character_id==101 and requests[4].fields.duration_seconds==7200)
+assert(chooser.visible=="NO")
+confirm.action()
+assert(#requests==4) -- no duplicate grant
+pending_count=0
+entries[101].warranty_remaining_seconds=7200
+entries[101].warranty_expires_at=9000
+entries[101].effective_standing="protected"
+scope.revision=scope.revision+1
+adapter.StateChanged()
+assert(content[6].title=="Warranty: 02:00:00 (Protected)")
+grant.action()
+assert(chooser.visible=="YES")
+-- A displayed-character change before confirmation cannot target the
+-- new player, even before the next one-second refresh.
+attrs[title].title="Information for Other Pilot"
+confirm.action()
+assert(#requests==4 and group.visible=="NO" and chooser.visible=="NO")
+tick()
+assert(group.visible=="YES" and chooser.visible=="NO")
+grant.action()
+assert(chooser.visible=="YES")
+cancel.action()
+clear.action()
+assert(#requests==5 and requests[5].fields.action=="standing.remove"
+    and requests[5].fields.vo_character_id==102 and requests[5].fields.duration_seconds==nil)
+pending_count=0
+adapter.StateChanged()
+revoke.action()
+assert(#requests==6 and requests[6].fields.action=="warranty.revoke"
+    and requests[6].fields.vo_character_id==102 and requests[6].fields.name==nil)
+pending_count=0
+adapter.StateChanged()
+
+-- Permission change while closed or while a chooser is open invalidates
+-- edit access immediately. A reply for another scope is not trusted.
+grant.action()
+assert(chooser.visible=="YES")
+scope.state="loading"
+adapter.StateChanged()
+assert(chooser.visible=="NO" and group.visible=="NO")
+scope.state="ready"
+adapter.StateChanged()
+assert(#requests==7)
+permission_reply(adapter,{[0]=2,"standing_read","warranty_write"},nil,scope.alliance_id+1)
+tick()
+assert(grant.active=="NO" and ally.active=="NO")
+revoke.action()
+assert(#requests==7)
+adapter.Toggle()
+tick()
+assert(#requests==8)
+permission_reply(adapter,{[0]=2,"standing_read","warranty_write"})
+tick()
+assert(grant.active=="YES" and ally.active=="NO")
+ally.action()
+assert(#requests==8)
+in_game=false
+local before_calls=calls
+adapter.Stop()
+grant.action()
+assert(#requests==8 and calls==before_calls and invalid==0)
+
+-- Unavailable native list: standing controls and revoke still work;
+-- no partial chooser or unsafe grant is exposed.
+in_game=true
+local real_list=api.list
+api.list=function() return nil end
+adapter=editor_adapter()
+menu,column=screen("Information for Other Pilot")
+env.CharInfoMenu=menu
+attrs[menu].visible="YES"
+adapter.Toggle()
+tick()
+content=assert(attrs[column].dynamic[1])[2][1]
+assert(not content[8] and content[7][1].active=="NO")
+permission_reply(adapter,{[0]=3,"standing_read","standing_write","warranty_write"})
+tick()
+assert(content[3][1].active=="YES" and content[7][1].active=="NO" and content[7][2].active=="YES")
+adapter.Stop()
+api.list=real_list
+assert(invalid==0)
+print("Native K edits: permissions, measured controls, grant duration, identity recheck and no optimistic writes: PASS")
+
 for _,saved in ipairs(handles) do
     debug.setmetatable(saved[1],saved[2])
     saved[1]:close()
