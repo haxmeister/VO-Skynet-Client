@@ -58,6 +58,7 @@ To test live communication, start the updated local SkyNet server
 | `/skynet account logout` | Logs out without closing the connection. |
 | `/skynet settings` | Shows the current server-backed account and character settings. |
 | `/skynet settings refresh` | Requests fresh plugin settings from the server. |
+| `/skynet presence` | Lists online alliance characters and their sectors. |
 | `/skynet standing` | Shows the alliance cache status. |
 | `/skynet standing refresh` | Reloads the alliance cache. |
 | `/skynet standing target` | Shows standing and warranty for the current target. |
@@ -264,6 +265,25 @@ reach interface plugins through the MESSAGE event when their native
 chat display is off. An explicit command still works if its automatic
 display preference is off. No UI toolkit is required. Settings are
 changed on the website.
+
+### Alliance presence
+
+After a successful Skynet game login, the core reports your current
+sector. It sends an update when the sector changes, not on a timer.
+Repeated events for the same sector do not send extra requests.
+If you change sectors while a report is pending, the core sends the
+latest sector when the earlier reply arrives.
+
+Run `/skynet presence` to see which alliance characters are online
+and their last reported sectors. The server checks your alliance
+membership and `presence_read` permission each time. A character
+with no known location is shown as "Unknown sector". The list is
+a snapshot, not a live map or a history.
+
+Your own location is reported even if you are not in an alliance.
+Only members of your current alliance with permission can read it.
+Logout, disconnect and closing VO remove your session's presence
+from the server. No location reports or lists are saved by the client.
 
 ### Alliance standings and warranties
 

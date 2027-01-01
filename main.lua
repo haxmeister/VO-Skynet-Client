@@ -95,7 +95,7 @@ if account_warning then report_error(account_warning) end
 
 -- A persistent development session. Saved login is opt-in; no retry loop.
 -- All modules are loaded during initialization.
-local session, maybe_auto_login, target_notice, native_chat, native_charinfo
+local session, maybe_auto_login, target_notice, native_chat, native_charinfo, refresh_presence
 local login_attempted
 local in_game, auto_attempted, unloading, initialized = false, false, false, false
 
@@ -115,6 +115,39 @@ local function display_chat(data)
     -- Use only validated portable fields, not an arbitrary wire color.
     local info = remote_appearance(appearance.CopyFields(message.sender, {}))
     output.chat(message.channel, message.sender.name, info, message.text)
+end
+
+local function valid_sector(sector)
+    return type(sector) == "number" and sector >= 1 and sector <= 2147483647
+        and sector == math.floor(sector)
+end
+
+local function display_presence(reply)
+    local rows = reply.characters
+    if type(rows) ~= "table" or rows == json.null or type(rows[0]) ~= "number" then
+        report_error("Invalid presence list")
+        return
+    end
+    -- Check every row before printing any part of the roster.
+    for i = 1, rows[0] do
+        local row = rows[i]
+        if type(row) ~= "table" or type(row.name) ~= "string" or row.name == ""
+            or (row.sector ~= json.null and not valid_sector(row.sector)) then
+            report_error("Invalid presence list")
+            return
+        end
+    end
+    if rows[0] == 0 then report("No alliance characters online"); return end
+    report("Alliance presence (" .. rows[0] .. " online):")
+    for i = 1, rows[0] do
+        local row = rows[i]
+        local location = "Unknown sector"
+        if row.sector ~= json.null then
+            location = type(row.sector_name) == "string" and row.sector_name ~= ""
+                and row.sector_name or "Sector " .. tostring(row.sector)
+        end
+        report_remote_character("", row.name, appearance.CopyFields(row, {}), ": " .. location)
+    end
 end
 
 local function emit(name, data)
@@ -166,6 +199,16 @@ local function emit(name, data)
         else
             report_error("Standing or warranty result not received: " .. tostring(data.reason))
         end
+    elseif name == "SKYNET_CLIENT_PRESENCE_ERROR" then
+        report_error("Presence update not sent: " .. tostring(data.reason))
+    elseif name == "SKYNET_CLIENT_REQUEST_RESULT" and data.presence_current then
+        local reply = data.message
+        if data.received and reply and (reply.ok == 1 or reply.ok == true) then
+            if data.action == "presence.list" then display_presence(reply) end
+        else
+            report_error("Presence " .. (data.action == "presence.list" and "list" or "update")
+                .. " failed: " .. tostring(reply and reply.error or data.reason or "invalid reply"))
+        end
     elseif name == "SKYNET_CLIENT_REQUEST_RESULT" and data.action == "chat.send" then
         local reply = data.message
         if data.received then
@@ -202,6 +245,9 @@ local function emit(name, data)
     local ok = pcall(function() ProcessEvent(name, data) end)
     if not ok then report_error("Could not dispatch " .. name) end
     if connected and maybe_auto_login then maybe_auto_login() end
+    if refresh_presence and name == "SKYNET_CLIENT_ACCOUNT" and data.state == "logged_in" then
+        refresh_presence()
+    end
     if target_notice and (name == "SKYNET_CLIENT_REMOTE_SETTINGS" or name == "SKYNET_CLIENT_STANDINGS") then
         target_notice.StateChanged()
     end
@@ -233,6 +279,31 @@ local function already_in_game()
         return type(character) == "number" and character > 0
     end)
     return ok and result == true
+end
+
+-- A login reply may arrive after VO has changed characters. Confirm
+-- the game identity before reporting any location, including event values.
+refresh_presence = function(event_sector)
+    if unloading or not session then return end
+    local account = session.GetAccount()
+    if account.state ~= "logged_in" then return end
+    local ok, same = pcall(function()
+        local connected = IsConnected()
+        return (connected == true or connected == 1)
+            and GetCharacterID() == account.character.vo_character_id
+    end)
+    if not ok or not same then return end
+    local sector = event_sector
+    if not valid_sector(sector) then
+        -- Also handles the first login before VO has a sector and games
+        -- where a sector event arrives without a usable argument.
+        local read, value = pcall(function() return GetCurrentSectorid() end)
+        if not read then return end
+        sector = value
+    end
+    if not valid_sector(sector) then sector = nil end
+    local sent, err = session.UpdatePresence(sector)
+    if not sent then report_error("Presence update not sent: " .. tostring(err)) end
 end
 
 local function maybe_auto_connect()
@@ -699,6 +770,12 @@ local function chat_command(args)
     end
 end
 
+local function presence_command()
+    if not ready() then return end
+    local id, err = session.ListPresence()
+    if not id then report_error("Presence list not sent: " .. tostring(err)) end
+end
+
 local function help()
     report("/skynet server - Show server settings")
     report("/skynet server set <host> <port> - Save a new server")
@@ -717,6 +794,7 @@ local function help()
     report("/skynet account logout - End game login")
     report("/skynet settings - Show synchronized plugin settings")
     report("/skynet settings refresh - Refresh plugin settings from the server")
+    report("/skynet presence - List online alliance characters and sectors")
     report("/skynet standing - Show alliance standings cache status")
     report("/skynet standing refresh - Reload the alliance standings cache")
     report("/skynet standing target - Show the current target's cached standing")
@@ -737,7 +815,7 @@ end
 
 local commands = {
     connect = connect, disconnect = disconnect, status = status_command,
-    ping = ping, help = help,
+    ping = ping, help = help, presence = presence_command,
 }
 local tests = {json = run_probe, framing = run_frame_probe, target = run_target_probe,
     faction = run_faction_probe}
@@ -853,9 +931,13 @@ if session then
     function lifecycle:TARGET_CHANGED()
         if target_notice and not unloading then target_notice.TargetChanged() end
     end
-    function lifecycle:SECTOR_CHANGED()
+    function lifecycle:SECTOR_CHANGED(_, sector)
+        refresh_presence(sector)
         if target_notice then target_notice.Reset() end
         if native_charinfo then pcall(native_charinfo.Reset) end
+    end
+    function lifecycle:SECTOR_LOADED()
+        refresh_presence()
     end
     function lifecycle:CHARINFOMENU_TOGGLE()
         if native_charinfo and not unloading then pcall(native_charinfo.Toggle) end
@@ -863,6 +945,7 @@ if session then
     pcall(RegisterEvent, lifecycle, "CHARINFOMENU_TOGGLE")
     RegisterEvent(lifecycle, "TARGET_CHANGED")
     RegisterEvent(lifecycle, "SECTOR_CHANGED")
+    RegisterEvent(lifecycle, "SECTOR_LOADED")
     RegisterEvent(lifecycle, "UNLOAD_INTERFACE")
     RegisterEvent(lifecycle, "PLAYER_LOGGED_OUT")
     RegisterEvent(lifecycle, "SERVER_DISCONNECTED")
@@ -878,7 +961,7 @@ if session then
         GetRemoteSettings = session.GetRemoteSettings,
         RefreshRemoteSettings = session.RefreshRemoteSettings,
         GetStandings = session.GetStandings, GetStanding = session.GetStanding,
-        RefreshStandings = session.RefreshStandings,
+        RefreshStandings = session.RefreshStandings, ListPresence = session.ListPresence,
         SetCredentials = session.SetCredentials, ClearCredentials = session.ClearCredentials,
         SetAutoLogin = set_auto_login,
         GetServer = session.GetServer, SetServer = session.SetServer,

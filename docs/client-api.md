@@ -24,6 +24,7 @@ its functions; they do not take a self argument.
 | `SkynetClient.GetAccountSettings()` | A new table with saved, matches_server, username (if matched), and auto_login |
 | `SkynetClient.GetRemoteSettings()` | A new snapshot of the current server settings state and preferences |
 | `SkynetClient.RefreshRemoteSettings()` | true if a refresh was requested (may be queued), or nil and an error if not logged in |
+| `SkynetClient.ListPresence()` | A local presence list request ID, or nil and an error |
 | `SkynetClient.GetStandings()` | Returns the current alliance cache status |
 | `SkynetClient.GetStanding(vo_character_id)` | Reads one target from the complete local cache |
 | `SkynetClient.RefreshStandings()` | Queues a fresh alliance standings list |
@@ -275,6 +276,40 @@ The selectors can be turned off for the current interface session
 with `/skynet chat native off`. The shared SendChat API remains
 available regardless of native widget support.
 
+### Alliance presence
+
+The core reports its own current sector after successful game login,
+then on VO's `SECTOR_CHANGED` and `SECTOR_LOADED` events.
+It uses the confirmed event sector ID or `GetCurrentSectorid()`.
+An unknown sector clears the previous location with JSON null.
+The server already starts each login with an unknown location, so
+no initial null report is necessary. An unavailable getter is skipped.
+The core verifies that the current VO character matches the Skynet
+login before sending location data.
+
+Only one `presence.update` is pending at a time. Changes while it is
+pending are combined into the latest sector. Successful duplicate
+reports are skipped. There is no polling or automatic retry after a
+rejected report. A later sector event can try again. Logout and
+disconnect end the current login's presence.
+
+`ListPresence()` requests a fresh `presence.list` with no parameters.
+It requires a game login and the server checks `presence_read` in the
+current alliance. Results use `SKYNET_CLIENT_REQUEST_RESULT` with action
+`presence.list` and also appear in the chat console. Check `received`,
+`presence_current` and `message.ok` before using the result. A successful
+reply contains `alliance_id` and a `characters` array, using the fields
+in the [server presence API](https://github.com/haxmeister/VO-Skynet-Server/blob/feature/server-foundation/docs/api.md#presence-list).
+A null sector means the character's current sector is unknown. The
+core does not cache the list. A reply from an ended login is not
+displayed or delivered as a successful request result. A pending
+list keeps its reply slot until it completes so a late reply cannot
+be confused with a new login's request.
+
+Use `/skynet presence` for a manual snapshot. The generic `Request`
+API cannot send either presence action or reserve its reply action.
+Reporting location is owned by the core, not by UI plugins.
+
 ### Alliance standings and warranties
 
 The core loads the complete alliance cache after game login, using the
@@ -437,7 +472,8 @@ be treated as read-only, including nested message tables.
 | `SKYNET_CLIENT_STATE` | state, connection_id, host, port, pending, auto_connect, account_state; reason and failed on disconnect |
 | `SKYNET_CLIENT_ACCOUNT` | state, connection_id, player and character when known, optional reason |
 | `SKYNET_CLIENT_MESSAGE` | connection_id, action, message (decoded server object) |
-| `SKYNET_CLIENT_REQUEST_RESULT` | connection_id, request_id, action, reply_action, received, message when received or reason on failure |
+| `SKYNET_CLIENT_REQUEST_RESULT` | connection_id, request_id, action, reply_action, received, message when received or reason on failure; presence_current for presence requests |
+| `SKYNET_CLIENT_PRESENCE_ERROR` | connection_id and reason if a queued sector update could not be sent |
 
 Connection states are `disconnected`, `connecting` and `connected`.
 IDs are local to this run of the core. Use connection IDs to

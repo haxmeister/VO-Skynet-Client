@@ -6,9 +6,11 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
     local active, stopped = nil, false
     local connection_id, request_id = 0, 0
     local timeout = 10000
-    local request_message, maybe_refresh
+    local request_message, maybe_refresh, maybe_presence
     local preferences_action, preferences_reply = "settings.get", "settings.get_result"
     local standings_action, standings_reply = "standing.list", "standing.list_result"
+    local presence_update, presence_update_reply = "presence.update", "presence.update_result"
+    local presence_list, presence_list_reply = "presence.list", "presence.list_result"
 
     local function notify(name, data)
         -- Other plugins must not be able to break the transport by throwing.
@@ -259,13 +261,27 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
     end
 
     local function result(attempt, request, received, message, reason)
+        -- Presence results belong to the login that requested them. The
+        -- server may finish authorizing a list after logout or a new login.
+        local presence_current
+        if request.presence_character then
+            presence_current = active == attempt and attempt.account_state == "logged_in"
+                and attempt.character == request.presence_character
+            if not presence_current and received then
+                received, message, reason = false, nil, "login ended"
+            elseif received and request.presence_sector ~= nil
+                and (message.ok == 1 or message.ok == true)
+                and message.sector ~= request.presence_sector then
+                received, message, reason = false, nil, "invalid presence update reply"
+            end
+        end
         notify("REQUEST_RESULT", {
             connection_id = attempt.id,
             request_id = request.id,
             action = request.action,
             reply_action = request.reply,
             received = received,
-            message = message, reason = reason,
+            message = message, reason = reason, presence_current = presence_current,
         })
     end
 
@@ -279,7 +295,7 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
         local had_account = attempt.account_state ~= "logged_out"
         local had_remote = attempt.remote ~= nil
         local had_standings = attempt.standings ~= nil
-        attempt.standings = nil
+        attempt.standings, attempt.presence = nil, nil
         attempt.remote, attempt.remote_wanted = nil, false
         attempt.account_state, attempt.player, attempt.character = "logged_out", nil, nil
         for _, request in pairs(pending) do kill(request.timer) end
@@ -339,7 +355,10 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
             attempt.character = copy_appearance(character, {id = character.id, player_id = character.player_id,
                 name = character.name, vo_character_id = character.vo_character_id})
             attempt.account_state = "logged_in"
+            -- The server starts each new game login with an unknown sector.
+            attempt.presence = {reported = json_null}
         elseif success then
+            attempt.presence = nil
             attempt.account_state, attempt.player, attempt.character = "logged_out", nil, nil
             return true, "logout complete"
         else
@@ -415,6 +434,13 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
                         end
                         if canceled_standings then result(attempt, canceled_standings, false, nil, "logged out") end
                         if canceled then result(attempt, canceled, false, nil, "logged out") end
+                    elseif request.presence_sector ~= nil then
+                        local presence = attempt.presence
+                        if presence and attempt.character == request.presence_character
+                            and (message.ok == 1 or message.ok == true)
+                            and message.sector == request.presence_sector then
+                            presence.reported = request.presence_sector
+                        end
                     elseif request.remote_character then
                         apply_remote_reply(attempt, request, message)
                     elseif request.standing_token then
@@ -424,6 +450,16 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
                         end
                     end
                     result(attempt, request, true, message)
+                    -- Only send a follow-up for a newer observed sector;
+                    -- never immediately retry a rejected or malformed reply.
+                    if request.presence_sector ~= nil and attempt.presence
+                        and (attempt.character ~= request.presence_character
+                            or attempt.presence.desired ~= request.presence_sector) then
+                        local sent, err = maybe_presence(attempt)
+                        if not sent and active == attempt then
+                            notify("PRESENCE_ERROR", {connection_id = attempt.id, reason = err})
+                        end
+                    end
                 elseif action == "settings.invalidated"
                     and (message.scope == "account" or message.scope == "character") then
                     queue_remote(attempt)
@@ -479,7 +515,7 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
 
     -- The caller names the expected reply. Local IDs are not sent on the
     -- wire. At most one request may wait for a particular action.
-    request_message = function(message, reply_action, identity, remote_character, standing_token)
+    request_message = function(message, reply_action, identity, remote_character, standing_token, presence_character, presence_sector)
         local attempt = active
         if not attempt or attempt.state ~= "connected" then
             return nil, "not connected"
@@ -496,6 +532,7 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
         local request = {
             id = request_id, action = message.action, reply = reply_action, timer = timer,
             identity = identity, remote_character = remote_character, standing_token = standing_token,
+            presence_character = presence_character, presence_sector = presence_sector,
             vo_character_id = identity == "login" and message.vo_character_id or nil,
         }
         attempt.pending[reply_action] = request
@@ -553,6 +590,43 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
         return request.id
     end
 
+    -- Keep just the latest observed sector while a report is in flight.
+    -- No polling, and no extra report for the server's initial unknown value.
+    maybe_presence = function(attempt)
+        if active ~= attempt or attempt.account_state ~= "logged_in" then return true end
+        local presence = attempt.presence
+        if not presence or presence.desired == nil or presence.desired == presence.reported
+            or attempt.pending[presence_update_reply] then return true end
+        local sector = presence.desired
+        local id, err = request_message({action = presence_update, sector = sector},
+            presence_update_reply, nil, nil, nil, attempt.character, sector)
+        if not id then return nil, err end
+        return true
+    end
+
+    -- Only the core's VO event handlers call this; UI plugins may read presence.
+    function session.UpdatePresence(sector)
+        local attempt = active
+        if not attempt or attempt.account_state ~= "logged_in" or not attempt.presence then
+            return nil, "Log in to Skynet first"
+        end
+        if sector ~= nil and (not positive_id(sector) or sector > 2147483647) then
+            return nil, "Invalid sector ID"
+        end
+        attempt.presence.desired = sector or json_null
+        return maybe_presence(attempt)
+    end
+
+    function session.ListPresence()
+        local attempt = active
+        if not attempt or attempt.account_state ~= "logged_in" then
+            return nil, "Log in to Skynet first"
+        end
+        -- No alliance or character selector: the server authorizes the read.
+        return request_message({action = presence_list}, presence_list_reply,
+            nil, nil, nil, attempt.character)
+    end
+
     maybe_refresh = function(attempt)
         if active ~= attempt or attempt.state ~= "connected"
             or attempt.account_state ~= "logged_in" then return end
@@ -604,6 +678,10 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
             or reply_action == standings_reply or reply_action == "standing.changed"
             or reply_action == "standing.invalidated" then
             return nil, "Use the standings cache API"
+        end
+        if (type(message) == "table" and (message.action == presence_update or message.action == presence_list))
+            or reply_action == presence_update_reply or reply_action == presence_list_reply then
+            return nil, "Use the presence API"
         end
         if type(message) == "table" and (message.action == "settings.set"
             or message.action == "private.settings.set") then
