@@ -466,18 +466,12 @@ local function run_intelligence_probe()
         report_error("Intelligence probe unavailable")
         return
     end
-    -- Detailed output goes to the game log when possible, not chat.
-    local ok, logger = pcall(function() return log_print end)
-    local logged = ok and type(logger) == "function"
-    local function emit_line(line)
-        if logged and pcall(logger, line) then return end
-        logged = false
-        report(line)
-    end
-    local ran = pcall(intel_probe, emit_line)
+    -- The game may accept log_print without actually writing a log.
+    -- Use the same visible output as the other manual SkyNet probes.
+    report("Intelligence probe started")
+    local ran = pcall(intel_probe, report)
     if ran then
-        report(logged and "Intelligence probe complete; see errors.log"
-            or "Intelligence probe complete")
+        report("Intelligence probe complete")
     else
         report_error("Intelligence probe failed")
     end

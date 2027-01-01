@@ -394,9 +394,10 @@ native HUD and navigation-map hooks. Run it from the console once
 while flying, once with the Navigation system map open, and once
 with the universe map open. If possible, repeat while docked.
 
-The detailed output goes to `errors.log` when VO provides
-`log_print`, or to the console otherwise. The probe checks types
-and nearby widget structure. It does not change the map, create
+The detailed output uses SkyNet's normal visible text messages.
+Look for the lines between "Intelligence probe started" and
+"Intelligence probe complete." The probe checks types and nearby
+widget structure. It does not change the map, create
 widgets, read note text, read chat text, or send server requests.
 It does not require a Skynet login. Possible hooks from the API
 docs are research leads until verified in the game.

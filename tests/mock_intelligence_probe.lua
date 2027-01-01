@@ -77,18 +77,23 @@ assert(writes == 0 and #sockets == 0)
 assert(env.SystemNotes[4][15] == "Private Note")
 
 -- Exercise real command dispatch after entering the game, including the
--- no-late-dofile rule and log-only detailed output.
+-- no-late-dofile rule and visible output even when log_print is silent.
 in_game = true
 handlers.PLAYER_ENTERED_GAME:PLAYER_ENTERED_GAME()
 env.dofile = function() error("late dofile") end
 local timer_count = timers
+local log_count = #logs
+env.log_print = function() end -- the real client may silently accept it
 probe()
-assert(messages[#messages]:find("Intelligence probe complete; see errors.log", 1, true))
-assert(table.concat(logs, "\n"):find("nav.1 canvas visible", 1, true))
-assert(not table.concat(logs, "\n"):find("Private", 1, true))
-assert(timers == timer_count and #sockets == 0 and writes == 0)
--- Fall back to the console when the optional logging routine fails.
+local visible = table.concat(messages, "\n")
+assert(messages[#messages]:find("Intelligence probe complete", 1, true))
+assert(visible:find("Intelligence probe started", 1, true))
+assert(visible:find("nav.1 canvas visible", 1, true))
+assert(not visible:find("Private", 1, true))
+assert(#logs == log_count and timers == timer_count and #sockets == 0 and writes == 0)
+-- No dependency on a logger even when VO rejects its use.
 env.log_print = function() error("log unavailable") end
+messages = {}
 probe()
 assert(messages[#messages]:find("Intelligence probe complete", 1, true))
 assert(table.concat(messages, "\n"):find("nav.1 canvas visible", 1, true))
