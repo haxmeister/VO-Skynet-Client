@@ -4,7 +4,7 @@
 return function(extra)
     local env = {
         _VERSION = _VERSION,
-        pairs = pairs, type = type, tostring = tostring, tonumber = tonumber,
+        pairs = pairs, ipairs = ipairs, type = type, tostring = tostring, tonumber = tonumber,
         error = error, pcall = pcall, select = select,
         math = math, string = string, table = table,
     }

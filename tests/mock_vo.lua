@@ -77,6 +77,7 @@ load("main.lua")
 local api = assert(rawget(env, "SkynetClient"))
 assert(api.version == 1)
 assert(events[1].name == "SKYNET_CLIENT_READY")
+assert(listeners.CHARINFOMENU_TOGGLE and #listeners.CHARINFOMENU_TOGGLE == 1)
 -- Plugin-relative dofile is not usable in later callbacks in VO.
 env.dofile = function(path)
     error("plugin-relative dofile outside initialization: " .. path)

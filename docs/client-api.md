@@ -346,6 +346,22 @@ native flight HUD, it owns one extra label below the ship type, using
 the current native font. The original game rows are unchanged. The
 label hides on target change, unknown targets, or loss of access.
 
+The same preference enables the optional read-only native K
+character-info section. VO's CHARINFOMENU_TOGGLE event schedules
+a short local refresh. The section confirms the title's identity
+using the permanent ID, reverse name lookup, matching guild tag
+when present, and radar agreement. It does not rely on the current
+flight target. Character identity outside radar range is not yet
+supported. The panel uses the existing native styled subframe and
+shows the base standing independently of the warranty. It reads
+only a ready cache for the current login and does not send RPCs.
+One timer checks the open dialog and updates the countdown locally;
+it stops when the dialog closes, the game ends, or the interface
+unloads. A failed layout check or unavailable access clears any
+verified visible owned section. The original native controls remain
+unchanged. The K panel is read-only for now; editing and the
+duration selector are a later step.
+
 An active warranty uses a one-second local timer to update the
 display. After expiration, the base standing is displayed if known.
 No lookup request is sent. The timer stops when protection is no

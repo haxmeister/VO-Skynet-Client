@@ -95,7 +95,7 @@ if account_warning then report_error(account_warning) end
 
 -- A persistent development session. Saved login is opt-in; no retry loop.
 -- All modules are loaded during initialization.
-local session, maybe_auto_login, target_notice, native_chat
+local session, maybe_auto_login, target_notice, native_chat, native_charinfo
 local login_attempted
 local in_game, auto_attempted, unloading, initialized = false, false, false, false
 
@@ -194,12 +194,19 @@ local function emit(name, data)
         or (name == "SKYNET_CLIENT_ACCOUNT" and (data.state == "logging_out" or data.state == "logged_out"))) then
         target_notice.Reset()
     end
+    if native_charinfo and ((name == "SKYNET_CLIENT_STATE" and data.state == "disconnected")
+        or (name == "SKYNET_CLIENT_ACCOUNT" and (data.state == "logging_out" or data.state == "logged_out"))) then
+        pcall(native_charinfo.Reset)
+    end
     local connected = name == "SKYNET_CLIENT_STATE" and data.state == "connected"
     local ok = pcall(function() ProcessEvent(name, data) end)
     if not ok then report_error("Could not dispatch " .. name) end
     if connected and maybe_auto_login then maybe_auto_login() end
     if target_notice and (name == "SKYNET_CLIENT_REMOTE_SETTINGS" or name == "SKYNET_CLIENT_STANDINGS") then
         target_notice.StateChanged()
+    end
+    if native_charinfo and (name == "SKYNET_CLIENT_REMOTE_SETTINGS" or name == "SKYNET_CLIENT_STANDINGS") then
+        pcall(native_charinfo.StateChanged)
     end
 end
 
@@ -801,6 +808,12 @@ if session then
     end)
     if ok_notice then target_notice = result
     else report_error("Target notifications unavailable: " .. tostring(result)) end
+    local charinfo_ok, charinfo_result = pcall(function()
+        return dofile("Skynet/native_charinfo.lua")(session, function() return Timer() end,
+            function() return in_game and not unloading end)
+    end)
+    if charinfo_ok then native_charinfo = charinfo_result
+    else report_error("Native character info adapter unavailable") end
     local chat_ok, chat_result = pcall(function()
         return dofile("Skynet/native_chat.lua")(session.SendChat, report, report_error,
             function() return in_game and not unloading end, output.chat_prompt)
@@ -812,12 +825,14 @@ if session then
         unloading, in_game = true, false
         if native_chat then pcall(native_chat.StopGame) end
         if target_notice then target_notice.Stop() end
+        if native_charinfo then native_charinfo.Stop() end
         session.Stop()
     end
     function lifecycle:PLAYER_LOGGED_OUT()
         in_game, auto_attempted = false, false
         if native_chat then pcall(native_chat.StopGame) end
         if target_notice then target_notice.Reset() end
+        if native_charinfo then pcall(native_charinfo.Reset) end
         session.Disconnect()
     end
     lifecycle.SERVER_DISCONNECTED = lifecycle.PLAYER_LOGGED_OUT
@@ -837,7 +852,12 @@ if session then
     end
     function lifecycle:SECTOR_CHANGED()
         if target_notice then target_notice.Reset() end
+        if native_charinfo then pcall(native_charinfo.Reset) end
     end
+    function lifecycle:CHARINFOMENU_TOGGLE()
+        if native_charinfo and not unloading then pcall(native_charinfo.Toggle) end
+    end
+    pcall(RegisterEvent, lifecycle, "CHARINFOMENU_TOGGLE")
     RegisterEvent(lifecycle, "TARGET_CHANGED")
     RegisterEvent(lifecycle, "SECTOR_CHANGED")
     RegisterEvent(lifecycle, "UNLOAD_INTERFACE")

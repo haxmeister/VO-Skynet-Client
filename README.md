@@ -369,6 +369,16 @@ The game transport is plain TCP, not TLS. Someone who intercepts it can
 read game credentials and messages. Never use your website password, VO
 password or a password from another service as a Skynet game password.
 
+The same setting also enables a read-only SKYNET section in VO's
+native character information window (K). It uses the character shown
+in that window, not the current flight target. A confirmed player
+in radar range shows the base standing and remaining warranty in
+the game's own dark subframe. It may show Unknown or None only
+when the local alliance cache is ready. It hides for NPCs, unsafe
+identity matches, unavailable data, or a disabled setting. The
+existing buttons and data are unchanged. Editing in this window
+and the native warranty duration chooser are not enabled yet.
+
 Chat messages have an orange [Skynet] label, white normal text, and red
 error text. This uses VO's existing chat window, not RmlUi or IUP.
 
@@ -381,12 +391,16 @@ lua tests/run_json_probe.lua
 lua tests/transport_probe.lua
 lua tests/mock_vo.lua
 lua tests/mock_native_chat.lua
+lua tests/mock_native_target.lua
+lua tests/mock_native_charinfo.lua
 ```
 
 Or use `texlua tests/run_json_probe.lua` if you have TeX Live. The command
 `lua tests/mock_vo.lua` checks the plugin entry point with a fake VO API.
 `lua tests/mock_native_chat.lua` checks the optional chat adapter,
 including route isolation, deferred clearing, screen changes and cleanup.
+The native target and character-info tests check identity, UI ownership,
+countdowns, account changes, dialog reuse and teardown.
 CI also runs a pinned external JSONTestSuite corpus using the restricted
 loader. This is a developer test only, not a player dependency.
 Read [the evaluation](docs/json-evaluation.md) for the results
