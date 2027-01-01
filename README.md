@@ -51,6 +51,7 @@ To test live communication, start the updated local SkyNet server
 | `/skynet account character` | Shows the current VO character name and permanent ID. |
 | `/skynet test target` | Compares two local VO lookups for a targeted player. |
 | `/skynet test faction` | Shows the native player faction colors and current character guild tag. |
+| `/skynet test intelligence` | Inspects native HUD and navigation-map anchors without changing them. |
 | `/skynet account set <username> <password>` | Saves game credentials for the current server. |
 | `/skynet account clear` | Clears saved game credentials and turns off automatic login. |
 | `/skynet account auto [on/off]` | Shows or saves the automatic login preference. |
@@ -460,6 +461,7 @@ lua tests/mock_vo.lua
 lua tests/mock_native_chat.lua
 lua tests/mock_native_target.lua
 lua tests/mock_native_charinfo.lua
+lua tests/mock_intelligence_probe.lua
 ```
 
 Or use `texlua tests/run_json_probe.lua` if you have TeX Live. The command

@@ -12,6 +12,7 @@ local probe_ok, probe = pcall(dofile, "tests/json_probe.lua")
 -- module handles here instead of loading files in later game callbacks.
 local frame_ok, framer = pcall(dofile, "Skynet/u32be.lua")
 local frame_probe_ok, frame_probe = pcall(dofile, "tests/frame_probe.lua")
+local intel_probe_ok, intel_probe = pcall(dofile, "tests/intelligence_probe.lua")
 local transport_ok, transport = pcall(function()
     if not tcp_ok or not json_ok or not frame_ok then
         error("dependency load failed")
@@ -459,6 +460,29 @@ local function inspect_target(verbose, quiet)
     target_error(verbose and "Target ID agreement: NOT CONFIRMED" or "Target ID could not be confirmed; try again")
 end
 
+local function run_intelligence_probe()
+    if not in_game or unloading then report_error("Enter the game first"); return end
+    if not intel_probe_ok or type(intel_probe) ~= "function" then
+        report_error("Intelligence probe unavailable")
+        return
+    end
+    -- Detailed output goes to the game log when possible, not chat.
+    local ok, logger = pcall(function() return log_print end)
+    local logged = ok and type(logger) == "function"
+    local function emit_line(line)
+        if logged and pcall(logger, line) then return end
+        logged = false
+        report(line)
+    end
+    local ran = pcall(intel_probe, emit_line)
+    if ran then
+        report(logged and "Intelligence probe complete; see errors.log"
+            or "Intelligence probe complete")
+    else
+        report_error("Intelligence probe failed")
+    end
+end
+
 local function run_target_probe()
     inspect_target(true)
 end
@@ -869,6 +893,7 @@ local function help()
     report("/skynet test framing - Test message framing")
     report("/skynet test target - Compare the current target's VO character IDs")
     report("/skynet test faction - Check native faction colors and guild tag")
+    report("/skynet test intelligence - Inspect native HUD and map anchors")
     report("/skynet chat public <message> - Send to Skynet public chat")
     report("/skynet chat alliance <message> - Send to Skynet alliance chat")
     report("/say_public and /say_alliance - Open native flight chat prompts")
@@ -881,7 +906,7 @@ local commands = {
     ping = ping, help = help,
 }
 local tests = {json = run_probe, framing = run_frame_probe, target = run_target_probe,
-    faction = run_faction_probe}
+    faction = run_faction_probe, intelligence = run_intelligence_probe}
 
 -- VO calls command handlers with the command name and a table of words.
 -- Keep the command name separate from its subcommands and arguments.
@@ -926,7 +951,7 @@ RegisterUserCommand("skynet", function(_, args)
     if name == "test" then
         local test = args[2] and tests[string.lower(args[2])]
         if not test or args[3] ~= nil then
-            report_error("Usage: /skynet test [json | framing | target | faction]")
+            report_error("Usage: /skynet test [json | framing | target | faction | intelligence]")
             return
         end
         test()

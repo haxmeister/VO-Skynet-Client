@@ -387,6 +387,20 @@ cannot reserve sighting actions.
 `/skynet sightings probe` lists locally confirmed contacts without
 making a report. It helps test the native APIs in the game.
 
+### HUD and map research
+
+The manual command `/skynet test intelligence` inspects possible
+native HUD and navigation-map hooks. Run it from the console once
+while flying, once with the Navigation system map open, and once
+with the universe map open. If possible, repeat while docked.
+
+The detailed output goes to `errors.log` when VO provides
+`log_print`, or to the console otherwise. The probe checks types
+and nearby widget structure. It does not change the map, create
+widgets, read note text, read chat text, or send server requests.
+It does not require a Skynet login. Possible hooks from the API
+docs are research leads until verified in the game.
+
 ### Alliance standings and warranties
 
 The core loads the complete alliance cache after game login, using the
