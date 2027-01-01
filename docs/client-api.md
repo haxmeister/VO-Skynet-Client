@@ -221,8 +221,8 @@ connection-close policy. Update the server before using this version
 of the plugin. The generic Request API does not send settings reads
 or writes; settings changes belong on the website.
 
-These display preferences control automatic output to the game's
-chat window. Public and alliance messages honor `show_public_chat`
+These display preferences control automatic output in the game.
+Public and alliance chat messages honor `show_public_chat`
 and `show_alliance_chat` independently. Automatic target notices
 honor `show_target_standing`. Connection notices, errors and command
 responses are not suppressed by these preferences.
@@ -341,15 +341,23 @@ The target command reads the cache; edits send a server request.
 When the character setting `show_target_standing` is on, the core
 listens for VO's `TARGET_CHANGED` event. A short one-shot timer lets the
 target data settle, with at most one local retry. The core reads only
-complete standings for the current login and prints one compact line
-for a known standing or active warranty. Unknown players and NPCs
-are silent. Repeated events and unrelated record changes do not repeat
-the notice. No request or continuous timer is used. Warranty time is
-re-evaluated on target selection or cache changes. Pending notices
-are canceled when the cache or preferences become unavailable, on
-sector changes, logout, disconnect or interface unload. The manual
-command remains available regardless of the preference. Neither
-normal display prints a numeric VO ID.
+complete standings for the current login. When it recognizes the
+native flight HUD, it owns one extra label below the ship type, using
+the current native font. The original game rows are unchanged. The
+label hides on target change, unknown targets, or loss of access.
+
+An active warranty uses a one-second local timer to update the
+display. After expiration, the base standing is displayed if known.
+No lookup request is sent. The timer stops when protection is no
+longer displayed. If the UI layout or font is not recognized or the
+display fails, the plugin uses the existing compact chat notice.
+Chat does not use a continuing timer and does not repeat an unchanged
+standing. An unavailable warranty clock never claims active protection.
+
+Pending notices and the countdown are canceled when the cache or
+preferences become unavailable, on sector changes, logout, disconnect
+or interface unload. The manual command remains available regardless
+of the preference. Neither normal display prints a numeric VO ID.
 
 ### General requests
 

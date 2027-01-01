@@ -786,6 +786,10 @@ end)
 
 if session then
     -- Load plugin-relative code at initialization, not in later game events.
+    local hud_ok, target_hud = pcall(function()
+        return dofile("Skynet/native_target.lua")(function() return in_game and not unloading end)
+    end)
+    if not hud_ok then target_hud = nil end
     local ok_notice, result = pcall(function()
         return dofile("Skynet/target_notice.lua")(session, function()
             local name, id = inspect_target(false, true)
@@ -793,7 +797,7 @@ if session then
             local ok, self_id = pcall(function() return GetCharacterID() end)
             if ok and id ~= self_id then return name, id end
         end, function(name, id, message) report_character("", name, id, ": " .. message) end,
-            function() return Timer() end)
+            function() return Timer() end, target_hud)
     end)
     if ok_notice then target_notice = result
     else report_error("Target notifications unavailable: " .. tostring(result)) end
@@ -807,7 +811,7 @@ if session then
     function lifecycle:UNLOAD_INTERFACE()
         unloading, in_game = true, false
         if native_chat then pcall(native_chat.StopGame) end
-        if target_notice then target_notice.Reset() end
+        if target_notice then target_notice.Stop() end
         session.Stop()
     end
     function lifecycle:PLAYER_LOGGED_OUT()

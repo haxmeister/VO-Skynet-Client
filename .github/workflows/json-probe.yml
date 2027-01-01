@@ -40,6 +40,8 @@ jobs:
         run: lua${{ matrix.lua }} tests/mock_vo.lua
       - name: Test the native chat adapter
         run: lua${{ matrix.lua }} tests/mock_native_chat.lua
+      - name: Test the native target HUD and countdown
+        run: lua${{ matrix.lua }} tests/mock_native_target.lua
       - name: Check out pinned JSONTestSuite corpus
         uses: actions/checkout@v4
         with:

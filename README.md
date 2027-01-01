@@ -298,15 +298,20 @@ active or expired when that clock cannot be read. The cache is cleared
 on logout, disconnection or loss of access.
 
 When **Show target standing** is enabled for your character on the
-website, selecting a known player shows one short line in the game
-chat, such as `[Skynet] Other Pilot: KOS`. Active warranties show
-protection and approximate time remaining. Unknown players and NPCs
-are silent. Notices use the local cache and do not send requests or
-repeat for unchanged standings. Time remaining is checked on selection
-or cache updates, not displayed as a continuous countdown. The manual
-`/skynet standing target` command still works with notices disabled.
-Neither display includes the numeric VO ID; the diagnostic commands
-can still show IDs when needed.
+website, known player targets show their standing in the native flight
+HUD, just below the ship type. Active warranties display a local
+countdown (for example, `Skynet: Warranty 00:02:00`). The label uses the
+game's target font and hides when there is no known standing or active
+warranty. It does not replace the game's existing rows.
+
+If the native HUD is not available or has an unfamiliar layout, the
+plugin uses the existing short chat notice, such as
+`[Skynet] Other Pilot: KOS`. Unknown players and NPCs are silent.
+The HUD and chat read the same local cache; neither sends a lookup
+request. Chat notices do not repeat for unchanged standings and do not
+run a countdown timer. The manual `/skynet standing target` command
+still works with automatic display disabled. Neither display includes
+the numeric VO ID; diagnostic commands can show IDs when needed.
 
 Character names use the game's own faction color. If the character
 has a guild, the guild tag appears before the name, for example
