@@ -59,6 +59,7 @@ To test live communication, start the updated local SkyNet server
 | `/skynet settings` | Shows the current server-backed account and character settings. |
 | `/skynet settings refresh` | Requests fresh plugin settings from the server. |
 | `/skynet presence` | Lists online alliance characters and their sectors. |
+| `/skynet presence refresh` | Requests a fresh live roster. |
 | `/skynet standing` | Shows the alliance cache status. |
 | `/skynet standing refresh` | Reloads the alliance cache. |
 | `/skynet standing target` | Shows standing and warranty for the current target. |
@@ -275,10 +276,17 @@ If you change sectors while a report is pending, the core sends the
 latest sector when the earlier reply arrives.
 
 Run `/skynet presence` to see which alliance characters are online
-and their last reported sectors. The server checks your alliance
-membership and `presence_read` permission each time. A character
-with no known location is shown as "Unknown sector". The list is
-a snapshot, not a live map or a history.
+and their current reported sectors. On a server with live presence,
+the core subscribes after login and keeps a small roster in memory.
+The server sends changes as they happen. The command displays that
+roster without a new network request. Older servers still support
+the manual list command. Use `/skynet presence refresh` to request a
+fresh subscription after an error.
+
+The server checks your alliance and `presence_read` permission before
+subscribing. Permission and membership changes clear the roster and
+check access again. A character with no known location is shown as
+"Unknown sector". Presence is not a location history.
 
 Your own location is reported even if you are not in an alliance.
 Only members of your current alliance with permission can read it.

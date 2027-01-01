@@ -24,6 +24,8 @@ its functions; they do not take a self argument.
 | `SkynetClient.GetAccountSettings()` | A new table with saved, matches_server, username (if matched), and auto_login |
 | `SkynetClient.GetRemoteSettings()` | A new snapshot of the current server settings state and preferences |
 | `SkynetClient.RefreshRemoteSettings()` | true if a refresh was requested (may be queued), or nil and an error if not logged in |
+| `SkynetClient.GetPresence()` | A fresh copy of the current live alliance roster and its state |
+| `SkynetClient.RefreshPresence()` | true if a fresh subscription was queued, or nil and an error |
 | `SkynetClient.ListPresence()` | A local presence list request ID, or nil and an error |
 | `SkynetClient.GetStandings()` | Returns the current alliance cache status |
 | `SkynetClient.GetStanding(vo_character_id)` | Reads one target from the complete local cache |
@@ -293,22 +295,52 @@ reports are skipped. There is no polling or automatic retry after a
 rejected report. A later sector event can try again. Logout and
 disconnect end the current login's presence.
 
-`ListPresence()` requests a fresh `presence.list` with no parameters.
-It requires a game login and the server checks `presence_read` in the
-current alliance. Results use `SKYNET_CLIENT_REQUEST_RESULT` with action
-`presence.list` and also appear in the chat console. Check `received`,
-`presence_current` and `message.ok` before using the result. A successful
-reply contains `alliance_id` and a `characters` array, using the fields
-in the [server presence API](https://github.com/haxmeister/VO-Skynet-Server/blob/feature/server-foundation/docs/api.md#presence-list).
-A null sector means the character's current sector is unknown. The
-core does not cache the list. A reply from an ended login is not
-displayed or delivered as a successful request result. A pending
-list keeps its reply slot until it completes so a late reply cannot
-be confused with a new login's request.
+When a game login reply advertises `presence_live: 1`, the core
+automatically sends `presence.subscribe`. The server checks the
+current alliance and `presence_read` permission before sending a
+snapshot. Later `presence.changed` events update the roster without
+polling. The core verifies the alliance and next revision before
+accepting each change. A revision gap clears the roster and queues
+a fresh subscription.
 
-Use `/skynet presence` for a manual snapshot. The generic `Request`
-API cannot send either presence action or reserve its reply action.
-Reporting location is owned by the core, not by UI plugins.
+`GetPresence()` returns a fresh table. The state is one of:
+
+- `not_logged_in`: no current game login.
+- `unsupported`: the server has no live presence feature.
+- `loading`: waiting for an authorized snapshot.
+- `paused`: waiting for an access change to finish.
+- `ready`: the roster is current.
+- `error`: a subscription failed; `reason` explains why.
+
+Only a ready snapshot has `alliance_id`, `revision` and `characters`.
+The latter is an ordinary Lua array of copied rows, sorted by name.
+Each row includes `id` (Skynet character ID) and `name`. Known sectors
+add `sector`, `sector_name`, `system_id` and `system_name`.
+`updated_at` is server Unix time, if a location was reported.
+Optional `faction_id` and `guild_tag` are display fields. Lua nil means
+a location or timestamp is unknown. The server's roster is the current
+state, not a location history.
+
+Listen for `SKYNET_CLIENT_PRESENCE` when the state or roster changes.
+Read `GetPresence()` for the current state. A permission or membership
+invalidation clears the roster, including any pending older snapshot.
+On logout or disconnect, the cache is cleared. `RefreshPresence()`
+can explicitly queue a fresh subscription on a supported server.
+
+`ListPresence()` still requests a fresh `presence.list` with no
+parameters. It requires game login and the server checks
+`presence_read`. It returns results via `SKYNET_CLIENT_REQUEST_RESULT`
+with action `presence.list`, and also prints to the chat console.
+Check `received`, `presence_current` and `message.ok` before using
+the result. See the [server presence API](https://github.com/haxmeister/VO-Skynet-Server/blob/feature/server-foundation/docs/api.md#presence-list).
+A late reply from an ended login cannot become the next login's result.
+
+The `/skynet presence` command uses the live roster when ready.
+On older servers or after a subscription error it requests a manual
+snapshot. Use `/skynet presence refresh` to reload a live roster.
+The generic `Request` API cannot send presence actions
+or reserve presence reply or event actions. Reporting location
+remains owned by the core, not UI plugins.
 
 ### Alliance standings and warranties
 
@@ -468,6 +500,7 @@ be treated as read-only, including nested message tables.
 | `SKYNET_CLIENT_READY` | version |
 | `SKYNET_CLIENT_SETTINGS` | host, port, auto_connect, account (same safe fields as GetAccountSettings) after a successful local save |
 | `SKYNET_CLIENT_REMOTE_SETTINGS` | Same fields as GetRemoteSettings; a new snapshot after remote settings state changes |
+| `SKYNET_CLIENT_PRESENCE` | Same fields as GetPresence; roster or state changed |
 | `SKYNET_CLIENT_STANDINGS` | Same fields as GetStandings; cache state or revision changed |
 | `SKYNET_CLIENT_STATE` | state, connection_id, host, port, pending, auto_connect, account_state; reason and failed on disconnect |
 | `SKYNET_CLIENT_ACCOUNT` | state, connection_id, player and character when known, optional reason |

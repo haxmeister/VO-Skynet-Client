@@ -122,27 +122,28 @@ local function valid_sector(sector)
         and sector == math.floor(sector)
 end
 
-local function display_presence(reply)
+local function display_presence(reply, live)
     local rows = reply.characters
-    if type(rows) ~= "table" or rows == json.null or type(rows[0]) ~= "number" then
+    local count = type(rows) == "table" and (live and #rows or rows[0])
+    if type(rows) ~= "table" or rows == json.null or type(count) ~= "number" then
         report_error("Invalid presence list")
         return
     end
     -- Check every row before printing any part of the roster.
-    for i = 1, rows[0] do
+    for i = 1, count do
         local row = rows[i]
         if type(row) ~= "table" or type(row.name) ~= "string" or row.name == ""
-            or (row.sector ~= json.null and not valid_sector(row.sector)) then
+            or (row.sector ~= json.null and not (live and row.sector == nil) and not valid_sector(row.sector)) then
             report_error("Invalid presence list")
             return
         end
     end
-    if rows[0] == 0 then report("No alliance characters online"); return end
-    report("Alliance presence (" .. rows[0] .. " online):")
-    for i = 1, rows[0] do
+    if count == 0 then report("No alliance characters online"); return end
+    report("Alliance presence (" .. count .. " online" .. (live and ", live" or "") .. "):")
+    for i = 1, count do
         local row = rows[i]
         local location = "Unknown sector"
-        if row.sector ~= json.null then
+        if row.sector ~= nil and row.sector ~= json.null then
             location = type(row.sector_name) == "string" and row.sector_name ~= ""
                 and row.sector_name or "Sector " .. tostring(row.sector)
         end
@@ -201,7 +202,8 @@ local function emit(name, data)
         end
     elseif name == "SKYNET_CLIENT_PRESENCE_ERROR" then
         report_error("Presence update not sent: " .. tostring(data.reason))
-    elseif name == "SKYNET_CLIENT_REQUEST_RESULT" and data.presence_current then
+    elseif name == "SKYNET_CLIENT_REQUEST_RESULT" and data.presence_current
+        and (data.action == "presence.list" or data.action == "presence.update") then
         local reply = data.message
         if data.received and reply and (reply.ok == 1 or reply.ok == true) then
             if data.action == "presence.list" then display_presence(reply) end
@@ -261,8 +263,9 @@ end
 if transport_ok then
     local ok, result = pcall(function()
         local new_standings = dofile("Skynet/standings.lua")
+        local new_presence = dofile("Skynet/presence.lua")
         return dofile("Skynet/session.lua")(transport, function() return Timer() end, emit, settings,
-            new_standings, json.null, function() return gkmisc.GetGameTime() end, appearance.CopyFields)
+            new_standings, json.null, function() return gkmisc.GetGameTime() end, appearance.CopyFields, new_presence)
     end)
     if ok then session = result else report_error("Session load failed: " .. tostring(result)) end
 else
@@ -770,8 +773,22 @@ local function chat_command(args)
     end
 end
 
-local function presence_command()
+local function presence_command(args)
     if not ready() then return end
+    if args[2] then
+        if string.lower(args[2]) == "refresh" and not args[3] then
+            local ok, err = session.RefreshPresence()
+            if not ok then report_error("Presence refresh not sent: " .. tostring(err))
+            else report("Refreshing live presence") end
+        else report_error("Usage: /skynet presence [refresh]") end
+        return
+    end
+    local cache = session.GetPresence()
+    if cache.state == "ready" then display_presence(cache, true); return end
+    if cache.state == "loading" or cache.state == "paused" then
+        report("Live presence: " .. cache.state)
+        return
+    end
     local id, err = session.ListPresence()
     if not id then report_error("Presence list not sent: " .. tostring(err)) end
 end
@@ -795,6 +812,7 @@ local function help()
     report("/skynet settings - Show synchronized plugin settings")
     report("/skynet settings refresh - Refresh plugin settings from the server")
     report("/skynet presence - List online alliance characters and sectors")
+    report("/skynet presence refresh - Reload the live alliance roster")
     report("/skynet standing - Show alliance standings cache status")
     report("/skynet standing refresh - Reload the alliance standings cache")
     report("/skynet standing target - Show the current target's cached standing")
@@ -815,7 +833,7 @@ end
 
 local commands = {
     connect = connect, disconnect = disconnect, status = status_command,
-    ping = ping, help = help, presence = presence_command,
+    ping = ping, help = help,
 }
 local tests = {json = run_probe, framing = run_frame_probe, target = run_target_probe,
     faction = run_faction_probe}
@@ -838,6 +856,10 @@ RegisterUserCommand("skynet", function(_, args)
     end
     if name == "settings" then
         remote_settings_command(args)
+        return
+    end
+    if name == "presence" then
+        presence_command(args)
         return
     end
     if name == "standing" then
@@ -962,6 +984,7 @@ if session then
         RefreshRemoteSettings = session.RefreshRemoteSettings,
         GetStandings = session.GetStandings, GetStanding = session.GetStanding,
         RefreshStandings = session.RefreshStandings, ListPresence = session.ListPresence,
+        GetPresence = session.GetPresence, RefreshPresence = session.RefreshPresence,
         SetCredentials = session.SetCredentials, ClearCredentials = session.ClearCredentials,
         SetAutoLogin = set_auto_login,
         GetServer = session.GetServer, SetServer = session.SetServer,
