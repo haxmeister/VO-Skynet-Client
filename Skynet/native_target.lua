@@ -161,7 +161,10 @@ return function(in_game)
     end
 
     local function active()
-        if #records == 0 then return end
+        -- VO can destroy the native HUD before our UNLOAD_INTERFACE
+        -- callback. The Lua HUD globals may still contain dead userdata.
+        -- Do not even call GetType/GetParent after leaving the game.
+        if not in_game() or #records == 0 then return end
         local api = capabilities()
         return api and find(locate(api))
     end
@@ -183,6 +186,9 @@ return function(in_game)
     end
 
     function adapter.Stop()
+        -- During shutdown VO owns destruction of its dialog tree.
+        -- Drop our references without reading or editing any IUP handle.
+        if not in_game() then records = {}; return end
         local r = active()
         if not r then return end
         hide(r)

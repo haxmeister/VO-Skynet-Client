@@ -199,6 +199,36 @@ assert(group.visible == "NO" and group[3].title == "" and group[4].title == "")
 hud.Stop()
 assert(attrs[group].destroyed and invalid == 0)
 
+-- VO's native UNLOAD_INTERFACE handler may run before Skynet's:
+-- HUD globals still refer to deleted userdata. Stop, its preceding
+-- Reset/Hide, and later disconnect/account callbacks must make no
+-- native reads or writes once the lifecycle's in_game guard is false.
+native_hud, panel, rows, frame = screen("16.2")
+env.HUD = native_hud
+assert(hud.Show("protected", "00:00:10"))
+group = attrs[panel].dynamic[1]
+local function mark_dead(w)
+    local data = native(w)
+    for _, child in ipairs(data) do mark_dead(child) end
+    for _, child in ipairs(data.dynamic) do mark_dead(child) end
+    data.destroyed = true
+end
+mark_dead(frame)
+in_game = false
+n = #changes
+hud.Hide()
+hud.Stop()
+hud.Hide() -- session.Stop emits disconnect/account reset notifications
+assert(not hud.Show("ally"))
+assert(#changes == n and invalid == 0, "must not touch dead HUD handles on unload")
+-- A fresh game HUD after leaving the game can still create its own group.
+native_hud, panel = screen("17.5")
+env.HUD = native_hud
+in_game = true
+assert(hud.Show("ally"))
+hud.Stop()
+assert(invalid == 0)
+
 for _, saved in ipairs(handles) do
     debug.setmetatable(saved[1], saved[2])
     saved[1]:close()
