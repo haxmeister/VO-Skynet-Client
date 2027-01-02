@@ -262,6 +262,41 @@ assert(output:find("ship PDA COLOR4713: nil",1,true))
 assert(env.SystemNotes[19][4713].note == "Private note" and #paints == 8 and writes == 0 and #sockets == 0)
 assert(color_command("notes", "invalid"):find("Use a sector ID",1,true))
 assert(writes == 0 and #sockets == 0)
+-- A live native color is copied into an empty shared entry, without
+-- note text, native-widget writes, storage calls or network requests.
+local colors = env.SystemNotes[19].colors
+colors[4713] = 127
+env.SaveSystemNotes = function() error("unexpected save") end
+env.LoadSystemNotes = function() error("unexpected load") end
+local function shared(action, target, source)
+    messages = {}
+    commands.skynet("skynet", {"test", "navmap", action, target, source})
+    return table.concat(messages, "\n")
+end
+assert(shared("sharedcolor", "4714", "4713"):find("Target already has", 1, true))
+assert(shared("sharedcolor", "5000", "4713"):find("same system", 1, true))
+assert(shared("sharedcolor", "4715", "4716"):find("existing native numeric color", 1, true))
+timer_failure = true
+assert(shared("sharedcolor", "4715", "4713"):find("Could not arm", 1, true))
+assert(colors[4715] == nil)
+timer_failure = false
+assert(shared("sharedcolor", "4715", "4713"):find("colors[4715]=127", 1, true))
+assert(colors[4715] == 127 and env.SystemNotes[19][4715] == nil and colors[4713] == 127)
+assert(shared("sharedcolor", "4716", "4713"):find("Clear the active test color", 1, true))
+local shared_timer = test_timers[#test_timers]
+assert(shared("sharedclear"):find("Shared test color cleared", 1, true))
+assert(shared_timer.killed and colors[4715] == nil)
+assert(shared("sharedcolor", "4715", "4713"):find("colors[4715]=127", 1, true))
+shared_timer.callback()
+assert(colors[4715] == 127)
+test_timers[#test_timers].callback()
+assert(colors[4715] == nil)
+assert(shared("sharedcolor", "4715", "4713"):find("colors[4715]=127", 1, true))
+colors[4715] = 42
+assert(shared("sharedclear"):find("left unchanged", 1, true))
+assert(colors[4715] == 42)
+colors[4715] = nil
+assert(#paints == 8 and writes == 0 and #sockets == 0)
 -- Incorrect native parent rejects the map before any attribute call.
 api.GetAttributes = function() attribute_calls = attribute_calls+1 end
 attrs[native_map].parent = nil
@@ -269,6 +304,10 @@ messages = {}
 commands.skynet("skynet", {"test", "navmap"})
 assert(table.concat(messages, "\n"):find("Layout differs", 1, true))
 assert(attribute_calls == 1 and writes == 0 and #sockets == 0)
+-- Interface teardown also clears a pending shared-model test.
+assert(shared("sharedcolor", "4715", "4713"):find("colors[4715]=127", 1, true))
+handlers.UNLOAD_INTERFACE:UNLOAD_INTERFACE()
+assert(colors[4715] == nil and test_timers[#test_timers].killed)
 for _, data in ipairs(handles) do
     debug.setmetatable(data[1], data[2])
     data[1]:close()

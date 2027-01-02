@@ -236,7 +236,7 @@ end
 
 -- One brief manual color test. Magenta is only a diagnostic, not a
 -- proposed intelligence color. Nothing is written to settings or notes.
-local active
+local active, shared_active
 local test_color = "255 0 255"
 
 local function owns_color(value)
@@ -276,7 +276,7 @@ function probe.Clear()
 end
 
 function probe.Paint(make_timer, notify, explicit_id)
-    if active then return nil, "Clear the active test color first" end
+    if active or shared_active then return nil, "Clear the active test color first" end
     local map, reason = locate(true)
     if not map then return nil, reason end
     local w = map.widget
@@ -343,6 +343,100 @@ function probe.Paint(make_timer, notify, explicit_id)
         .. (explicit_id ~= nil and " (explicit ID)" or " (clicked ID)")
         .. (value == nil and " (readback nil; check map)" or " (readback confirmed)")
         .. "; clears after 30 seconds"
+end
+
+-- Test the live shared model confirmed by the native note editor.
+-- Copy only an existing native numeric color to a blank sector. Never
+-- create note text or a new system/color table, and never call SaveSystemNotes.
+local function shared_colors(system)
+    local notes = get(function() return SystemNotes end)
+    local entry = type(notes) == "table" and notes[system]
+    local colors = type(entry) == "table" and entry.colors
+    if type(colors) == "table" then return colors, entry end
+end
+
+function probe.ClearShared()
+    local record = shared_active
+    if not record then return true, "No active shared color test" end
+    local timer = record.timer
+    record.timer = nil
+    if timer then pcall(function() timer:Kill() end) end
+    -- Ordinary Lua tables are safe to access if the interface rebuilds.
+    -- Clear our original entry only; do not edit a replacement table.
+    local colors, entry = shared_colors(record.system)
+    if record.colors[record.target] == record.value then
+        if record.entry[record.target] ~= nil or record.entry[tostring(record.target)] ~= nil then
+            shared_active = nil
+            return nil, "A native note was added during the test; check that sector manually"
+        end
+        record.colors[record.target] = nil
+        if record.colors[record.target] ~= nil then
+            return nil, "Shared test color could not be cleared; check that sector manually"
+        end
+    elseif record.colors[record.target] ~= nil then
+        shared_active = nil
+        return true, "Shared test color changed independently; left unchanged"
+    end
+    shared_active = nil
+    if colors ~= record.colors and colors and colors[record.target] ~= nil then
+        return nil, "Notes table changed during test; check the new sector color manually"
+    end
+    return true, "Shared test color cleared: " .. record.target
+end
+
+function probe.PaintShared(make_timer, notify, target_id, source_id)
+    if active or shared_active then return nil, "Clear the active test color first" end
+    local target, source = id(target_id), id(source_id)
+    if not target or not source or target > 8448 or source > 8448 or source == target then
+        return nil, "Choose two different sector IDs from 1 to 8448"
+    end
+    local system = math.floor((target - 1) / 256) + 1
+    if math.floor((source - 1) / 256) + 1 ~= system then
+        return nil, "Test sectors must be in the same system"
+    end
+    local colors, entry = shared_colors(system)
+    if not colors then return nil, "No shared native color table for that system" end
+    local value = colors[source]
+    if type(value) ~= "number" or value < 0 or value > 16777215 or value ~= math.floor(value) then
+        return nil, "Source sector needs an existing native numeric color"
+    end
+    if colors[target] ~= nil or colors[tostring(target)] ~= nil
+        or entry[target] ~= nil or entry[tostring(target)] ~= nil then
+        return nil, "Target already has a native note or color; choose a blank sector"
+    end
+    local made, timer = pcall(make_timer)
+    if not made or not timer then return nil, "Could not create shared test cleanup timer" end
+    local record = {colors = colors, entry = entry, system = system, target = target, value = value, timer = timer}
+    shared_active = record
+    local armed, result = pcall(function()
+        return timer:SetTimeout(30000, function()
+            if shared_active ~= record then return end
+            record.timer = nil
+            local ran, ok, message = pcall(probe.ClearShared)
+            if ran then notify(ok, message)
+            else notify(false, "Shared test color cleanup failed; check that sector manually") end
+        end)
+    end)
+    if not armed or result == false or shared_active ~= record then
+        if shared_active == record then shared_active = nil end
+        pcall(function() timer:Kill() end)
+        return nil, "Could not arm shared test cleanup timer"
+    end
+    -- Revalidate the shared table after arming cleanup.
+    local current, now = shared_colors(system)
+    if current ~= colors or now ~= entry or colors[target] ~= nil or colors[tostring(target)] ~= nil
+        or entry[target] ~= nil or entry[tostring(target)] ~= nil or colors[source] ~= value then
+        shared_active = nil
+        pcall(function() timer:Kill() end)
+        return nil, "Shared notes changed before the test"
+    end
+    local wrote = pcall(function() colors[target] = value end)
+    if not wrote or colors[target] ~= value then
+        local cleared, message = probe.ClearShared()
+        return nil, cleared and "Shared color write not confirmed" or message
+    end
+    return true, "Temporary shared color: SystemNotes[" .. system .. "].colors[" .. target .. "]="
+        .. value .. "; clears after 30 seconds"
 end
 
 return probe

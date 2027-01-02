@@ -463,6 +463,22 @@ The probe reads the matching system and sector records, reporting
 types, field names and recognized color values rather than note
 text. It does not load, save or change notes.
 
+The live test confirmed that native note colors use
+`SystemNotes[system_id].colors[sector_id]`, with an observed
+numeric color value of 127. The current widget's COLOR attribute
+was nil despite the shared value. To test whether a shared color
+alone is enough to draw a sector, use
+`/skynet test navmap sharedcolor 4766 4765` if M-10 has the native
+test color and N-10 is completely blank. The command copies the
+existing numeric color in memory, without adding note text,
+writing widget attributes or calling the notes save API. A timer
+clears only the newly inserted value after 30 seconds; use
+`/skynet test navmap sharedclear` to clear it sooner. The test
+also attempts cleanup on game logout and interface unload. Do
+not edit or save notes while testing, and clear before logging
+out. Whether VO itself automatically saves or redraws the
+shared table is not yet verified.
+
 Select an uncolored sector on the system map and run
 `/skynet test navmap color <sector-id>`. For example,
 `/skynet test navmap color 4765` tries one temporary magenta

@@ -54,6 +54,8 @@ To test live communication, start the updated local SkyNet server
 | `/skynet test intelligence` | Inspects native HUD and navigation-map anchors without changing them. |
 | `/skynet test navmap` | Inspects the confirmed navigation map and its attribute names. |
 | `/skynet test navmap notes <sector-id>` | Reads the shared native notes record shape and map color, without writing notes. |
+| `/skynet test navmap sharedcolor <target-id> <source-id>` | Copies a native color temporarily into a blank sector's shared data. |
+| `/skynet test navmap sharedclear` | Clears the shared color test. |
 | `/skynet test navmap color [sector-id]\|clear` | Tests a temporary color on one selected sector, or clears the test. |
 | `/skynet account set <username> <password>` | Saves game credentials for the current server. |
 | `/skynet account clear` | Clears saved game credentials and turns off automatic login. |

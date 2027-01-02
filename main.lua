@@ -484,7 +484,7 @@ local function run_intelligence_probe()
     end
 end
 
-local function run_navmap_probe(action, sector_id)
+local function run_navmap_probe(action, sector_id, source_id)
     if not in_game or unloading then report_error("Enter the game first"); return end
     if not navmap_probe_ok or type(navmap_probe) ~= "table" then
         report_error("Navmap probe unavailable"); return
@@ -495,6 +495,15 @@ local function run_navmap_probe(action, sector_id)
     if action == "color" then
         local ran, ok, message = pcall(navmap_probe.Paint, function() return Timer() end, color_result, sector_id)
         if ran then color_result(ok, message) else report_error("Navmap color test failed; reload the interface") end
+        return
+    elseif action == "sharedcolor" then
+        local ran, ok, message = pcall(navmap_probe.PaintShared, function() return Timer() end,
+            color_result, sector_id, source_id)
+        if ran then color_result(ok, message) else report_error("Shared map color test failed") end
+        return
+    elseif action == "sharedclear" then
+        local ran, ok, message = pcall(navmap_probe.ClearShared)
+        if ran then color_result(ok, message) else report_error("Shared map color cleanup failed") end
         return
     elseif action == "notes" then
         local ran, ok, message = pcall(navmap_probe.Notes, report, sector_id)
@@ -939,6 +948,8 @@ local function help()
     report("/skynet test faction - Check native faction colors and guild tag")
     report("/skynet test intelligence - Inspect native HUD and map anchors")
     report("/skynet test navmap [color [sector-id] | clear | notes <sector-id>] - Inspect or test one navigation-map color")
+    report("/skynet test navmap sharedcolor <target-id> <source-id> - Temporary shared native color")
+    report("/skynet test navmap sharedclear - Clear shared test color")
     report("/skynet chat public <message> - Send to Skynet public chat")
     report("/skynet chat alliance <message> - Send to Skynet alliance chat")
     report("/say_public and /say_alliance - Open native flight chat prompts")
@@ -997,9 +1008,13 @@ RegisterUserCommand("skynet", function(_, args)
         local test = args[2] and tests[string.lower(args[2])]
         if test == run_navmap_probe and args[3] ~= nil then
             local action = string.lower(args[3])
-            if args[5] or (action ~= "color" and action ~= "clear" and action ~= "notes")
+            if action == "sharedcolor" and args[4] and args[5] and not args[6] then
+                test(action, args[4], args[5])
+            elseif action == "sharedclear" and not args[4] then
+                test(action)
+            elseif args[5] or (action ~= "color" and action ~= "clear" and action ~= "notes")
                 or (action == "clear" and args[4]) or (action == "notes" and not args[4]) then
-                report_error("Usage: /skynet test navmap [color [sector-id] | clear | notes <sector-id>]")
+                report_error("Usage: /skynet test navmap [color [sector-id] | clear | notes <sector-id> | sharedcolor <target-id> <source-id> | sharedclear]")
             else
                 test(action, args[4])
             end
@@ -1075,7 +1090,10 @@ if session then
     local lifecycle = {}
     function lifecycle:UNLOAD_INTERFACE()
         if native_presence_map then pcall(native_presence_map.StopGame) end
-        if navmap_probe_ok and type(navmap_probe) == "table" then pcall(navmap_probe.Clear) end
+        if navmap_probe_ok and type(navmap_probe) == "table" then
+            pcall(navmap_probe.Clear)
+            pcall(navmap_probe.ClearShared)
+        end
         unloading, in_game = true, false
         sighting_observer.Reset()
         if native_chat then pcall(native_chat.StopGame) end
@@ -1085,7 +1103,10 @@ if session then
     end
     function lifecycle:PLAYER_LOGGED_OUT()
         if native_presence_map then pcall(native_presence_map.StopGame) end
-        if navmap_probe_ok and type(navmap_probe) == "table" then pcall(navmap_probe.Clear) end
+        if navmap_probe_ok and type(navmap_probe) == "table" then
+            pcall(navmap_probe.Clear)
+            pcall(navmap_probe.ClearShared)
+        end
         in_game, auto_attempted = false, false
         sighting_observer.Reset()
         if native_chat then pcall(native_chat.StopGame) end
