@@ -589,6 +589,34 @@ preferences become unavailable, on sector changes, logout, disconnect
 or interface unload. The manual command remains available regardless
 of the preference. Neither normal display prints a numeric VO ID.
 
+### Automatic asteroid scans
+
+The core captures `TARGET_SCANNED` directly in VO. It verifies the
+event's node and object IDs against the current radar selection and
+reads the sector during that callback. Successful mineral text is turned
+into the complete set of known ore names and numeric percentages;
+missing ores are omitted. The format is based on the old Flyboy and
+Skynet2 plugins and still needs live confirmation.
+
+The scanner sends only `action: "asteroid.scan"`, `sector`,
+`object_id`, and `ores`. The server chooses the collection, checks
+membership and permissions, and applies any existing collection
+contributions. Client code cannot select a destination or fall back
+to public on rejection.
+
+Up to 32 unsent scans may wait behind other RPCs. One scan at a time
+is in flight. Unsent scans are discarded on logout, disconnect, identity
+or access change, and requests are never automatically retried. The
+generic `Request` API does not accept `asteroid.scan` or
+`asteroid.scan_result`; scans must come from the native event. Logout
+waits for an outstanding scan reply (disconnect is always available).
+
+Listen for the existing `SKYNET_CLIENT_REQUEST_RESULT` event with
+`action == "asteroid.scan"` for the server's confirmation or error.
+`SKYNET_CLIENT_ASTEROID_SCAN_ERROR` has a `reason` when queued scans
+cannot be sent or must be dropped. The result is not a local cache.
+No PDA interface or asteroid search UI is included.
+
 ### General requests
 
 Example request, once connected:

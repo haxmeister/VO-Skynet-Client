@@ -97,6 +97,7 @@ if account_warning then report_error(account_warning) end
 -- All modules are loaded during initialization.
 local session, maybe_auto_login, target_notice, native_chat, native_charinfo, refresh_presence, sighting_observer
 local login_attempted, presence_hud, sightings_hud
+local asteroid_scan, last_scan, scan_transition
 local in_game, auto_attempted, unloading, initialized = false, false, false, false
 
 -- These preferences control the native chat window, not delivery to UI
@@ -200,6 +201,18 @@ local function emit(name, data)
         else
             report_error("Standing or warranty result not received: " .. tostring(data.reason))
         end
+    elseif name == "SKYNET_CLIENT_ASTEROID_SCAN_ERROR" then
+        report_error("Asteroid scan not sent: " .. tostring(data.reason))
+    elseif name == "SKYNET_CLIENT_REQUEST_RESULT" and data.action == "asteroid.scan" then
+        local reply = data.message
+        if data.received and reply and (reply.ok == 1 or reply.ok == true) then
+            report("Asteroid scan saved (" .. reply.scope .. "): sector "
+                .. tostring(reply.sector) .. ", object " .. tostring(reply.object_id))
+        elseif data.received then
+            report_error("Asteroid scan rejected: " .. tostring(reply and reply.error or "invalid reply"))
+        else
+            report_error("Asteroid scan not confirmed: " .. tostring(data.reason))
+        end
     elseif name == "SKYNET_CLIENT_SIGHTING_ERROR" then
         report_error("Sighting report failed: " .. tostring(data.reason))
     elseif name == "SKYNET_CLIENT_PRESENCE_ERROR" then
@@ -290,8 +303,13 @@ if transport_ok then
         local new_standings = dofile("Skynet/standings.lua")
         local new_presence = dofile("Skynet/presence.lua")
         local new_sightings = dofile("Skynet/sightings.lua")
+        asteroid_scan = dofile("Skynet/asteroid_scan.lua")
         return dofile("Skynet/session.lua")(transport, function() return Timer() end, emit, settings,
-            new_standings, json.null, function() return gkmisc.GetGameTime() end, appearance.CopyFields, new_presence, new_sightings)
+            new_standings, json.null, function() return gkmisc.GetGameTime() end, appearance.CopyFields, new_presence, new_sightings, function()
+                if unloading or not in_game then return end
+                local connected = IsConnected()
+                if connected == true or connected == 1 then return GetCharacterID() end
+            end)
     end)
     if ok then session = result else report_error("Session load failed: " .. tostring(result)) end
 else
@@ -844,6 +862,26 @@ local function presence_command(args)
     if not id then report_error("Presence list not sent: " .. tostring(err)) end
 end
 
+-- A local diagnostic; no fabricated scans and no extra network requests.
+local function scans_command(args)
+    local mode = args[2] and string.lower(args[2]) or "status"
+    if args[3] or (mode ~= "status" and mode ~= "probe") then
+        report_error("Usage: /skynet scans [status | probe]"); return
+    end
+    local status = session.GetAsteroidScanStatus()
+    report("Asteroid scans: " .. status.queued .. " queued, " .. (status.pending and "one pending" or "none pending"))
+    if not last_scan then report("No mineral scan captured yet"); return end
+    report("Last scan capture: " .. last_scan.reason)
+    if mode == "probe" then
+        report("Scan event: node " .. tostring(last_scan.node) .. ", object " .. tostring(last_scan.object)
+            .. ", radar " .. tostring(last_scan.radar_node) .. "/" .. tostring(last_scan.radar_object)
+            .. ", sector " .. tostring(last_scan.sector))
+        local text = string.gsub(last_scan.text, "\r", "\\r")
+        text = string.gsub(text, "\n", "\\n")
+        report("Scan text: " .. string.gsub(text, "[%c]", "?"))
+    end
+end
+
 local function sightings_command(args)
     if not ready() then return end
     if args[2] then
@@ -906,6 +944,7 @@ local function help()
     report("/skynet presence - List online alliance characters and sectors")
     report("/skynet presence refresh - Reload the live alliance roster")
     report("/skynet presence hud [on | off | toggle | status] - Native alliance presence panel")
+    report("/skynet scans [status | probe] - Check automatic asteroid scan capture")
     report("/skynet sightings - List recent alliance sightings")
     report("/skynet sightings refresh - Refresh sighting access")
     report("/skynet sightings hud [on | off | toggle | status] - Native player sightings panel")
@@ -957,6 +996,10 @@ RegisterUserCommand("skynet", function(_, args)
     end
     if name == "presence" then
         presence_command(args)
+        return
+    end
+    if name == "scans" then
+        scans_command(args)
         return
     end
     if name == "sightings" then
@@ -1079,6 +1122,7 @@ if session then
     local lifecycle = {}
     function lifecycle:UNLOAD_INTERFACE()
         unloading, in_game = true, false
+        last_scan, scan_transition = nil, true
         if presence_hud then pcall(presence_hud.StopGame) end
         if sightings_hud then pcall(sightings_hud.StopGame) end
         sighting_observer.Reset()
@@ -1089,6 +1133,7 @@ if session then
     end
     function lifecycle:PLAYER_LOGGED_OUT()
         in_game, auto_attempted = false, false
+        last_scan, scan_transition = nil, true
         if presence_hud then pcall(presence_hud.StopGame) end
         if sightings_hud then pcall(sightings_hud.StopGame) end
         sighting_observer.Reset()
@@ -1100,7 +1145,7 @@ if session then
     lifecycle.SERVER_DISCONNECTED = lifecycle.PLAYER_LOGGED_OUT
     function lifecycle:PLAYER_ENTERED_GAME()
         if unloading then return end
-        if not in_game then in_game, auto_attempted = true, false end
+        if not in_game then in_game, auto_attempted, scan_transition = true, false, false end
         if native_chat then pcall(native_chat.Resume) end
         if presence_hud then pcall(presence_hud.HUDShown) end
         if sightings_hud then pcall(sightings_hud.HUDShown) end
@@ -1131,6 +1176,7 @@ if session then
         if target_notice and not unloading then target_notice.TargetChanged() end
     end
     function lifecycle:SECTOR_CHANGED(_, sector)
+        scan_transition = true
         sighting_observer.Reset()
         refresh_presence(sector, true)
         sighting_observer.Schedule()
@@ -1138,15 +1184,41 @@ if session then
         if native_charinfo then pcall(native_charinfo.Reset) end
     end
     function lifecycle:SECTOR_LOADED()
+        scan_transition = false
         refresh_presence()
         sighting_observer.Schedule()
         if presence_hud and not unloading then pcall(presence_hud.StateChanged) end
         if sightings_hud and not unloading then pcall(sightings_hud.StateChanged) end
     end
+    function lifecycle:TARGET_SCANNED(_, text, node, object)
+        if unloading or not in_game or scan_transition or not already_in_game()
+            or type(text) ~= "string" or #text > 4096
+            or not string.find(text, "Temperature", 1, true) then return end
+        -- All VO getters run during the event; never look up the target
+        -- later when an RPC finishes or a timer fires.
+        local read, sector, selected_node, selected_object = pcall(function()
+            local current_sector = GetCurrentSectorid()
+            local radar_node, radar_object = radar.GetRadarSelectionID()
+            return current_sector, radar_node, radar_object
+        end)
+        local previous_reason = last_scan and last_scan.reason
+        last_scan = {text = text, node = node, object = object, sector = read and sector or nil,
+            radar_node = selected_node, radar_object = selected_object}
+        if not read then last_scan.reason = "Radar or sector unavailable"; return end
+        local message, signature = asteroid_scan.Capture(text, node, object, sector, selected_node, selected_object)
+        if not message then last_scan.reason = signature; return end
+        local ok, reason = session.QueueAsteroidScan(message, signature)
+        last_scan.reason = reason or (ok and "queued" or "not sent")
+        if not ok and reason ~= previous_reason and reason ~= "Log in as the current VO character" then
+            report_error("Asteroid scan not queued: " .. tostring(reason))
+        end
+    end
     function lifecycle:CHARINFOMENU_TOGGLE()
         if native_charinfo and not unloading then pcall(native_charinfo.Toggle) end
     end
     pcall(RegisterEvent, lifecycle, "CHARINFOMENU_TOGGLE")
+    local scan_registered, scan_result = pcall(RegisterEvent, lifecycle, "TARGET_SCANNED")
+    if not scan_registered or scan_result == false then report_error("Automatic asteroid scans unavailable") end
     RegisterEvent(lifecycle, "TARGET_CHANGED")
     RegisterEvent(lifecycle, "SECTOR_CHANGED")
     RegisterEvent(lifecycle, "SECTOR_LOADED")

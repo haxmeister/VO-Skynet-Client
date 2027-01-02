@@ -8,7 +8,7 @@ optional native chat adapter uses VO's own chat controls.
 The optional RmlUi interface lives at
 https://github.com/haxmeister/VO-Skynet-RmlUi.
 
-## Current step: native chat integration
+## Current step: automatic asteroid scan reporting
 
 This branch contains our TCP library and a strict port of Lunajson
 1.2.4 that does not use metatables. The strict port passed 47 compatibility
@@ -61,6 +61,7 @@ To test live communication, start the updated local SkyNet server
 | `/skynet presence` | Lists online alliance characters and their sectors. |
 | `/skynet presence refresh` | Requests a fresh live roster. |
 | `/skynet presence hud [on\|off\|toggle\|status]` | Controls the flight HUD presence panel. |
+| `/skynet scans [status/probe]` | Checks automatic asteroid scan capture; probe shows the last mineral scan text and IDs. |
 | `/skynet sightings` | Lists recent alliance sightings. |
 | `/skynet sightings hud [on\|off\|toggle\|status]` | Controls the player sightings HUD panel. |
 | `/skynet sightings refresh` | Checks sighting permissions again and clears the local sighting cache. |
@@ -359,6 +360,37 @@ presence on the left and sightings on the right. Either panel can
 be turned off on its own; the remaining panel stays centered.
 Use `/skynet sightings hud off`, `on`, `toggle`, or `status` to
 control the sightings panel.
+
+### Automatic asteroid scans
+
+While logged into Skynet as your current VO character, scan an asteroid
+with your normal in-game scanner. The core listens for VO's
+`TARGET_SCANNED` event and sends the recorded ores, sector ID, and object
+ID to Skynet. You do not need a PDA plugin or another command to submit
+the scan.
+
+- Temperature-only, cargo, failed, and unrecognized scans are ignored.
+- The scan event and current radar selection must agree on the target.
+- Repeated scans of the same rock with the same ores are not sent again
+  just because the temperature changed.
+- Skynet queues up to 32 scans while a request is busy. It sends one at
+  a time and replaces a queued scan if the same rock is scanned again.
+  A lost connection, logout or access change discards unsent scans.
+  Rejected scans are not retried automatically.
+- The server picks the collection and checks permissions. Existing
+  public rocks are updated publicly; otherwise alliance members need
+  asteroid write permission for their alliance's collection. Characters
+  without an alliance add to the public collection. The client never
+  sends a scope or alliance ID and never retries a denied scan as public.
+  Alliance contribution offers and public contributions remain separate
+  server-side actions.
+
+A successful server reply prints the collection, sector and object ID.
+Use `/skynet scans` to see the queue and latest capture status. If a real
+mineral scan is not accepted, run `/skynet scans probe` and share the
+output. It shows the captured text and both sets of IDs without sending
+a new scan. The scan text format is based on the old Flyboy and Skynet2
+plugins and still needs a live VO check.
 
 ### Alliance standings and warranties
 

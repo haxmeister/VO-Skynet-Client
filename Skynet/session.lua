@@ -1,7 +1,7 @@
 -- One persistent transport. All timeouts belong to a particular
 -- connection or request; callbacks from old timers cannot affect new ones.
 -- The wire protocol has no request IDs yet.
-return function(Transport, make_timer, emit, settings, new_standings, json_null, read_clock, copy_appearance, new_presence, new_sightings)
+return function(Transport, make_timer, emit, settings, new_standings, json_null, read_clock, copy_appearance, new_presence, new_sightings, scan_identity)
     local session = {}
     local active, stopped = nil, false
     local connection_id, request_id = 0, 0
@@ -15,6 +15,9 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
     local sighting_access, sighting_access_reply = "sighting.access", "sighting.access_result"
     local sighting_report, sighting_report_reply = "sighting.report", "sighting.report_result"
     local sighting_batch, sighting_batch_reply = "sighting.report_batch", "sighting.report_batch_result"
+
+    local scan_action, scan_reply = "asteroid.scan", "asteroid.scan_result"
+    local scan_limit = 32
 
     local function notify(name, data)
         -- Other plugins must not be able to break the transport by throwing.
@@ -356,7 +359,60 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
         maybe_refresh(attempt)
     end
 
+    -- Do not replay scans under another login or after access changes.
+    local function clear_scans(attempt, reason)
+        local count = #attempt.scan_queue
+        attempt.scan_queue, attempt.scan_last = {}, nil
+        if reason and count > 0 then
+            notify("ASTEROID_SCAN_ERROR", {reason = tostring(count) .. " queued scan(s) discarded: " .. reason})
+        end
+    end
+
+    local function same_scan_identity(attempt)
+        if not scan_identity or not attempt.character then return false end
+        local ok, vo_id = pcall(scan_identity)
+        return ok and vo_id == attempt.character.vo_character_id
+    end
+
+    function session.QueueAsteroidScan(message, signature)
+        local attempt = active
+        if not attempt or attempt.account_state ~= "logged_in" or not same_scan_identity(attempt) then
+            return nil, "Log in as the current VO character"
+        end
+        if attempt.scan_last == signature then return true, "duplicate" end
+        local queue = attempt.scan_queue
+        -- A newer scan of a queued rock replaces the older composition.
+        for i, item in ipairs(queue) do
+            if item.sector == message.sector and item.object_id == message.object_id then
+                queue[i] = message
+                attempt.scan_last = signature
+                return true, "queued"
+            end
+        end
+        if #queue >= scan_limit then return nil, "Asteroid scan queue full; scan again" end
+        queue[#queue + 1] = message
+        attempt.scan_last = signature
+        maybe_refresh(attempt)
+        return true, "queued"
+    end
+
+    function session.GetAsteroidScanStatus()
+        local attempt = active
+        return {queued = attempt and #attempt.scan_queue or 0,
+            pending = attempt and attempt.pending[scan_reply] ~= nil or false}
+    end
+
     local function result(attempt, request, received, message, reason)
+        if request.action == scan_action and received then
+            if (message.ok == 1 or message.ok == true) then
+                if message.sector ~= request.scan_sector or message.object_id ~= request.scan_object
+                    or (message.scope ~= "public" and message.scope ~= "alliance") then
+                    received, message, reason = false, nil, "Invalid asteroid scan reply"
+                end
+            elseif message.ok ~= 0 and message.ok ~= false then
+                received, message, reason = false, nil, "Invalid asteroid scan reply"
+            end
+        end
         -- Presence results belong to the login that requested them. The
         -- server may finish authorizing a list after logout or a new login.
         local presence_current
@@ -390,6 +446,7 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
         attempt.timer = nil
         local pending = attempt.pending
         attempt.pending = {}
+        clear_scans(attempt, "connection ended")
         local had_account = attempt.account_state ~= "logged_out"
         local had_remote = attempt.remote ~= nil
         local had_standings = attempt.standings ~= nil
@@ -459,6 +516,7 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
             attempt.character = copy_appearance(character, {id = character.id, player_id = character.player_id,
                 name = character.name, vo_character_id = character.vo_character_id})
             attempt.account_state = "logged_in"
+            clear_scans(attempt)
             -- The server starts each new game login with an unknown sector.
             attempt.presence = {reported = json_null}
             attempt.presence_supported = (message.presence_live == 1 or message.presence_live == true)
@@ -489,6 +547,7 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
         local attempt = {
             id = connection_id, state = "connecting", pending = {}, timer = timer,
             host = endpoint.host, port = endpoint.port, account_state = "logged_out",
+            scan_queue = {},
         }
         attempt.transport = Transport.new({
             onConnect = function()
@@ -602,11 +661,13 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
                         end
                     end
                 elseif action == "sighting.invalidated" then
+                    clear_scans(attempt, "access changed")
                     queue_sightings(attempt, message.retry == 1 or message.retry == true)
                 elseif action == "sighting.reported" then
                     if attempt.account_state == "logged_in" and attempt.sightings
                         and attempt.sightings.Reported(message) then sighting_changed(attempt, false) end
                 elseif action == "presence.invalidated" then
+                    clear_scans(attempt, "access changed")
                     -- Only retry on the server's settlement notification.
                     queue_presence(attempt, message.retry == 1 or message.retry == true)
                 elseif action == "presence.changed" then
@@ -617,9 +678,12 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
                     end
                 elseif action == "settings.invalidated"
                     and (message.scope == "account" or message.scope == "character") then
+                    clear_scans(attempt, "settings changed")
                     queue_remote(attempt)
                 elseif attempt.account_state == "logged_in" and attempt.standings then
                     if action == "standing.invalidated" then
+                        clear_scans(attempt, "access changed")
+                        if active ~= attempt or not attempt.standings then return end
                         attempt.standings.Refresh()
                         standings_changed(attempt)
                     elseif action == "standing.changed" and attempt.standings.Changed(message) then
@@ -691,6 +755,8 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
             sector_faction_id = presence_sector ~= nil and message.sector_faction_id or nil,
             presence_cache = presence_cache, sighting_cache = sighting_cache,
             vo_character_id = identity == "login" and message.vo_character_id or nil,
+            scan_sector = message.action == scan_action and message.sector or nil,
+            scan_object = message.action == scan_action and message.object_id or nil,
         }
         attempt.pending[reply_action] = request
         if not arm(timer, function()
@@ -847,6 +913,20 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
         end
         if active ~= attempt or attempt.account_state ~= "logged_in" then return end
         for _ in pairs(attempt.pending) do return end
+        if #attempt.scan_queue > 0 then
+            if not same_scan_identity(attempt) then
+                clear_scans(attempt, "VO character changed")
+            else
+                local message = table.remove(attempt.scan_queue, 1)
+                local id, err = request_message(message, scan_reply)
+                if id then return end
+                if active ~= attempt or attempt.account_state ~= "logged_in" then return end
+                clear_scans(attempt, "send failed")
+                notify("ASTEROID_SCAN_ERROR", {reason = err or "Could not send scan"})
+            end
+        end
+        if active ~= attempt or attempt.account_state ~= "logged_in" then return end
+        for _ in pairs(attempt.pending) do return end
         -- Send only while the observed sector matches the acknowledged own
         -- location. One report at a time; newer observations replace the queue.
         if attempt.sightings and attempt.presence and attempt.presence.desired == attempt.presence.reported
@@ -884,6 +964,9 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
     }
 
     function session.Request(message, reply_action)
+        if (type(message) == "table" and message.action == scan_action) or reply_action == scan_reply then
+            return nil, "Asteroid scans are captured by the game"
+        end
         if (type(message) == "table" and identity_actions[message.action])
             or (type(reply_action) == "string" and identity_replies[reply_action]) then
             return nil, "Use the game account API for identity operations"
@@ -963,6 +1046,12 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
         if attempt.account_state ~= "logged_in" then
             return nil, "Not logged in or an account request is pending"
         end
+        if attempt.pending[scan_reply] then return nil, "Wait for the asteroid scan result before logging out" end
+        clear_scans(attempt, "logging out")
+        if active ~= attempt or attempt.account_state ~= "logged_in" then
+            return nil, "Login ended"
+        end
+        if attempt.pending[scan_reply] then return nil, "Wait for the asteroid scan result before logging out" end
         return request_message({action = "account.logout"}, "account.logout_result", "logout")
     end
 
