@@ -14,6 +14,7 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
     local presence_subscribe, presence_subscribe_reply = "presence.subscribe", "presence.subscribe_result"
     local sighting_access, sighting_access_reply = "sighting.access", "sighting.access_result"
     local sighting_report, sighting_report_reply = "sighting.report", "sighting.report_result"
+    local sighting_batch, sighting_batch_reply = "sighting.report_batch", "sighting.report_batch_result"
 
     local function notify(name, data)
         -- Other plugins must not be able to break the transport by throwing.
@@ -458,6 +459,7 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
                 and type(new_presence) == "function"
             attempt.sighting_supported = (message.sighting_live == 1 or message.sighting_live == true)
                 and type(new_sightings) == "function"
+            attempt.sighting_batch = message.sighting_batch == 1 or message.sighting_batch == true
         elseif success then
             attempt.sightings, attempt.sighting_supported, attempt.sighting_wanted = nil, nil, false
             attempt.presence = nil
@@ -843,9 +845,9 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
         -- location. One report at a time; newer observations replace the queue.
         if attempt.sightings and attempt.presence and attempt.presence.desired == attempt.presence.reported then
             local cache = attempt.sightings
-            local message = cache.NextReport(attempt.presence.reported)
+            local message = cache.NextReport(attempt.presence.reported, attempt.sighting_batch)
             if message then
-                local id, err = request_message(message, sighting_report_reply,
+                local id, err = request_message(message, message.action == sighting_batch and sighting_batch_reply or sighting_report_reply,
                     nil, nil, nil, nil, nil, nil, cache)
                 if id then return end
                 if active ~= attempt or attempt.account_state ~= "logged_in" then return end
@@ -895,8 +897,8 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
             or reply_action == "presence.invalidated" then
             return nil, "Use the presence API"
         end
-        if (type(message) == "table" and (message.action == sighting_access or message.action == sighting_report))
-            or reply_action == sighting_access_reply or reply_action == sighting_report_reply
+        if (type(message) == "table" and (message.action == sighting_access or message.action == sighting_report or message.action == sighting_batch))
+            or reply_action == sighting_access_reply or reply_action == sighting_report_reply or reply_action == sighting_batch_reply
             or reply_action == "sighting.invalidated" or reply_action == "sighting.reported" then
             return nil, "Use the sightings API"
         end

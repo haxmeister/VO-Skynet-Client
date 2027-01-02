@@ -82,6 +82,19 @@ for i=2,10 do many[#many+1]=member(i,"Pilot"..i,"Dau M-10") end
 ready(many)
 adapter.StateChanged()
 assert(text(true):find("+ 3 more",1,true) and not text(false):find("Pilot8",1,true))
+-- Both independently controlled displays may coexist on the same layer.
+local spots=run("Skynet/native_sightings_hud.lua")(run("Skynet/native_presence_hud.lua"), {
+    GetSightings=function() return {state="ready",can_receive=true,sightings={
+        {name="Visitor",sector_name="Dau L-10",age_seconds=10,vo_character_id=2},
+    }} end,
+    GetStanding=function() return {standing="kos"} end,
+}, function() return in_game end, output.character_label,
+    function() return {} end, appearance.GetFaction,
+    function() return {SetTimeout=function() end,Kill=function() end} end)
+assert(spots.Enable() and #ui.fields[anchor]==2)
+assert(text(true):find("SKYNET | ALLIANCE",1,true) and text(true):find("SKYNET | SIGHTINGS",1,true))
+assert(text(true):find("Visitor - Dau L-10 (10s) KOS",1,true))
+assert(spots.Disable() and #ui.fields[anchor]==1 and not text(true):find("Visitor",1,true))
 assert(adapter.Toggle() and text(false)=="" and not ui.fields[anchor][1])
 -- Current HUD can change to a modern empty auxiliary box. Do not use
 -- a busy box, a dialog, a navmap, or an old HUD's native controls.

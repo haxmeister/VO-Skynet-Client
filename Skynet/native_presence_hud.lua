@@ -1,7 +1,10 @@
 -- A passive, optional flight HUD panel. Never create/show a dialog:
--- VO's HUD must retain keyboard and mouse focus. No timers or RPCs.
-return function(session, in_game, character_label, remote_appearance, get_faction)
+-- VO's HUD must retain keyboard and mouse focus. No RPCs. Only the
+-- optional sighting panel needs a timer to age its active leases.
+return function(session, in_game, character_label, remote_appearance, get_faction, options)
     local adapter = {}
+    options = options or {}
+    local ticker
     local wanted, hud_shown = false, true
     local status, shown_count = "off", 0
     local records, limit, max_records = {}, 6, 8
@@ -158,12 +161,12 @@ return function(session, in_game, character_label, remote_appearance, get_factio
         if current.overlay then
             -- Bottom-centre position follows the user's older Skynet2
             -- overlay. Only passive fill/box/label objects are used.
-            local left, right = make("fill", {}), make("fill", {})
-            local top, bottom = make("fill", {size="%76"}), make("fill", {})
+            local left, right = make("fill", options.left and {size=options.left} or {}), make("fill", {})
+            local top, bottom = make("fill", {size=options.top or "%76"}), make("fill", {})
             if not left or not right or not top or not bottom then discard(); return end
             local row = make("hbox", {left, panel, right, expand="HORIZONTAL"})
             if not row then discard(); return end
-            r.group = make("vbox", {top, row, bottom, expand="YES", alignment="ACENTER", visible="NO"})
+            r.group = make("vbox", {top, row, bottom, expand="YES", alignment=options.left and "ALEFT" or "ACENTER", visible="NO"})
         else
             r.group = panel
         end
@@ -210,14 +213,17 @@ return function(session, in_game, character_label, remote_appearance, get_factio
         return {"SKYNET | ALLIANCE (" .. count .. ")", table.concat(lines, "\n")}, count
     end
 
-    function adapter.StateChanged()
+    local function refresh()
         shown_count = 0
         if not wanted then hide_current(); status = "off"; return end
         if not in_game() then status = "waiting for game"; return end
-        local snapshot = session.GetPresence()
-        if snapshot.state ~= "ready" or type(snapshot.characters) ~= "table" then
+        local snapshot = options.snapshot and options.snapshot() or session.GetPresence()
+        local ready = snapshot.state == "ready" and
+            (options.ready and options.ready(snapshot) or not options.ready and type(snapshot.characters) == "table")
+        if not ready then
             hide_current()
-            status = "roster: " .. tostring(snapshot.state)
+            status = (options.kind or "roster") .. ": " .. tostring(snapshot.state)
+            if snapshot.state == "ready" and options.ready then status = "receive permission required" end
             return
         end
         local current = locate()
@@ -230,7 +236,9 @@ return function(session, in_game, character_label, remote_appearance, get_factio
         if not r or not r.ready or not owned(current, r) then
             hide(current, r); status = "HUD panel unavailable"; return
         end
-        local titles, count = rows(snapshot)
+        local titles, count
+        if options.rows then titles, count = options.rows(snapshot, clean, limit, neutral)
+        else titles, count = rows(snapshot) end
         local ok, changed = set(r.group, "visible", "YES")
         if not ok then hide(current, r); status = "HUD panel unavailable"; return end
         for i, w in ipairs(r.labels) do
@@ -245,6 +253,31 @@ return function(session, in_game, character_label, remote_appearance, get_factio
         end
         shown_count = count
         status = "visible via HUD." .. current.name
+    end
+    local function stop_ticker()
+        local old = ticker
+        ticker = nil
+        if old then call(function() old:Kill() end) end
+    end
+    function adapter.StateChanged()
+        refresh()
+        if not options.make_timer then return end
+        if not wanted or not hud_shown or not in_game() or shown_count == 0 then
+            stop_ticker()
+            return
+        end
+        if ticker then return end
+        local timer = get(options.make_timer)
+        if not timer then return end
+        ticker = timer
+        local armed = call(function()
+            return timer:SetTimeout(1000, function()
+                if ticker ~= timer then return end
+                ticker = nil
+                adapter.StateChanged()
+            end)
+        end)
+        if not armed and ticker == timer then stop_ticker() end
     end
     function adapter.Enable()
         wanted = true
@@ -269,6 +302,7 @@ return function(session, in_game, character_label, remote_appearance, get_factio
     end
     function adapter.HUDHidden()
         hud_shown = false
+        stop_ticker()
         hide_current()
         shown_count = 0
         status = wanted and "waiting for flight HUD" or "off"
@@ -276,13 +310,15 @@ return function(session, in_game, character_label, remote_appearance, get_factio
     function adapter.StopGame()
         -- Native widgets may already be destroyed during teardown.
         -- Never dereference them after the game's in_game flag clears.
+        stop_ticker()
         if in_game() then hide_current() end
         hud_shown, shown_count = false, 0
         status = wanted and "waiting for game" or "off"
     end
     function adapter.Status()
         return (wanted and "on" or "off") .. " (" .. status .. "; " .. shown_count
-            .. (shown_count == 1 and " other member online)" or " other members online)")
+            .. (options.kind == "sightings" and (shown_count == 1 and " sighting)" or " sightings)")
+                or (shown_count == 1 and " other member online)" or " other members online)"))
     end
     return adapter
 end

@@ -96,7 +96,7 @@ if account_warning then report_error(account_warning) end
 -- A persistent development session. Saved login is opt-in; no retry loop.
 -- All modules are loaded during initialization.
 local session, maybe_auto_login, target_notice, native_chat, native_charinfo, refresh_presence, sighting_observer
-local login_attempted, presence_hud
+local login_attempted, presence_hud, sightings_hud
 local in_game, auto_attempted, unloading, initialized = false, false, false, false
 
 -- These preferences control the native chat window, not delivery to UI
@@ -250,6 +250,13 @@ local function emit(name, data)
         or (name == "SKYNET_CLIENT_STATE" and data.state == "disconnected")) then
         local updated = pcall(presence_hud.StateChanged)
         if not updated then report_error("Native presence HUD update failed") end
+    end
+    if sightings_hud and (name == "SKYNET_CLIENT_SIGHTINGS"
+        or name == "SKYNET_CLIENT_SIGHTING_ACCESS" or name == "SKYNET_CLIENT_STANDINGS"
+        or name == "SKYNET_CLIENT_ACCOUNT"
+        or (name == "SKYNET_CLIENT_STATE" and data.state == "disconnected")) then
+        local updated = pcall(sightings_hud.StateChanged)
+        if not updated then report_error("Native sightings HUD update failed") end
     end
     local connected = name == "SKYNET_CLIENT_STATE" and data.state == "connected"
     local ok = pcall(function() ProcessEvent(name, data) end)
@@ -837,7 +844,18 @@ local function sightings_command(args)
     if not ready() then return end
     if args[2] then
         local sub = string.lower(args[2])
-        if sub == "refresh" and not args[3] then
+        if sub == "hud" then
+            if not sightings_hud then report_error("Native sightings HUD unavailable"); return end
+            local method = string.lower(args[3] or "status")
+            local methods = {on = sightings_hud.Enable, off = sightings_hud.Disable, toggle = sightings_hud.Toggle}
+            if args[4] or (method ~= "status" and not methods[method]) then
+                report_error("Usage: /skynet sightings hud [on | off | toggle | status]"); return
+            end
+            if methods[method] and not pcall(methods[method]) then
+                report_error("Native sightings HUD command failed"); return
+            end
+            report("Sightings HUD: " .. sightings_hud.Status())
+        elseif sub == "refresh" and not args[3] then
             local ok, err = session.RefreshSightings()
             if not ok then report_error(err) else report("Refreshing sighting access") end
         elseif sub == "probe" and not args[3] then
@@ -845,7 +863,7 @@ local function sightings_command(args)
             if not players then report_error(sector); return end
             report("Confirmed local contacts (" .. #players .. "):")
             for _, player in ipairs(players) do report_character("", player.name, player.id) end
-        else report_error("Usage: /skynet sightings [refresh | probe]") end
+        else report_error("Usage: /skynet sightings [refresh | probe | hud [on | off | toggle | status]]") end
         return
     end
     local data = session.GetSightings()
@@ -886,6 +904,7 @@ local function help()
     report("/skynet presence hud [on | off | toggle | status] - Native alliance presence panel")
     report("/skynet sightings - List recent alliance sightings")
     report("/skynet sightings refresh - Refresh sighting access")
+    report("/skynet sightings hud [on | off | toggle | status] - Native player sightings panel")
     report("/skynet sightings probe - List confirmed local contacts without sending a report")
     report("/skynet standing - Show alliance standings cache status")
     report("/skynet standing refresh - Reload the alliance standings cache")
@@ -1001,13 +1020,22 @@ if session then
     end)
     if chat_ok then native_chat = chat_result
     else report_error("Native chat adapter unavailable") end
+    local panel_factory
     local presence_ok, presence_result = pcall(function()
-        return dofile("Skynet/native_presence_hud.lua")(session,
+        panel_factory = dofile("Skynet/native_presence_hud.lua")
+        return panel_factory(session,
             function() return in_game and not unloading end,
             output.character_label, remote_appearance, appearance.GetFaction)
     end)
     if presence_ok then presence_hud = presence_result
     else report_error("Native presence HUD unavailable") end
+    local sight_hud_ok, sight_hud_result = pcall(function()
+        return dofile("Skynet/native_sightings_hud.lua")(panel_factory, session,
+            function() return in_game and not unloading end,
+            output.character_label, remote_appearance, appearance.GetFaction, function() return Timer() end)
+    end)
+    if sight_hud_ok then sightings_hud = sight_hud_result
+    else report_error("Native sightings HUD unavailable") end
     sighting_observer = dofile("Skynet/sighting_observer.lua")(session, function() return Timer() end,
         function()
             if unloading or not in_game or not already_in_game() then return end
@@ -1020,12 +1048,13 @@ if session then
             if account.state == "logged_in" and account.character.vo_character_id ~= id then return end
             return sector, id
         end, function(fn) ForEachPlayer(fn) end,
-        function(id) return GetPlayerName(id) end, function(name) return GetCharacterIDByName(name) end)
+        function(id) return GetPlayerName(id) end, function(name) return GetCharacterIDByName(name) end, appearance.GetCharacter)
 
     local lifecycle = {}
     function lifecycle:UNLOAD_INTERFACE()
         unloading, in_game = true, false
         if presence_hud then pcall(presence_hud.StopGame) end
+        if sightings_hud then pcall(sightings_hud.StopGame) end
         sighting_observer.Reset()
         if native_chat then pcall(native_chat.StopGame) end
         if target_notice then target_notice.Stop() end
@@ -1035,6 +1064,7 @@ if session then
     function lifecycle:PLAYER_LOGGED_OUT()
         in_game, auto_attempted = false, false
         if presence_hud then pcall(presence_hud.StopGame) end
+        if sightings_hud then pcall(sightings_hud.StopGame) end
         sighting_observer.Reset()
         if native_chat then pcall(native_chat.StopGame) end
         if target_notice then target_notice.Reset() end
@@ -1047,17 +1077,21 @@ if session then
         if not in_game then in_game, auto_attempted = true, false end
         if native_chat then pcall(native_chat.Resume) end
         if presence_hud then pcall(presence_hud.HUDShown) end
+        if sightings_hud then pcall(sightings_hud.HUDShown) end
         maybe_auto_connect()
         maybe_auto_login()
     end
     function lifecycle:HUD_SHOW()
         if presence_hud and not unloading then pcall(presence_hud.HUDShown) end
+        if sightings_hud and not unloading then pcall(sightings_hud.HUDShown) end
     end
     function lifecycle:HUD_HIDE()
         if presence_hud and not unloading then pcall(presence_hud.HUDHidden) end
+        if sightings_hud and not unloading then pcall(sightings_hud.HUDHidden) end
     end
     function lifecycle:HUD_RELOADED()
         if presence_hud and not unloading then pcall(presence_hud.HUDShown) end
+        if sightings_hud and not unloading then pcall(sightings_hud.HUDShown) end
     end
     function lifecycle:PLAYER_ENTERED_SECTOR()
         if native_chat and not unloading then pcall(native_chat.Resume) end
@@ -1081,6 +1115,7 @@ if session then
         refresh_presence()
         sighting_observer.Schedule()
         if presence_hud and not unloading then pcall(presence_hud.StateChanged) end
+        if sightings_hud and not unloading then pcall(sightings_hud.StateChanged) end
     end
     function lifecycle:CHARINFOMENU_TOGGLE()
         if native_charinfo and not unloading then pcall(native_charinfo.Toggle) end
@@ -1134,6 +1169,7 @@ if session then
     if not in_game and not unloading then in_game = already_in_game() end
     -- Also start native adapters when VO reloads the interface in-game.
     if presence_hud and not unloading then pcall(presence_hud.HUDShown) end
+    if sightings_hud and not unloading then pcall(sightings_hud.HUDShown) end
     if native_chat and not unloading then pcall(native_chat.Resume) end
     maybe_auto_connect()
     maybe_auto_login()

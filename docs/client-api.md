@@ -385,13 +385,17 @@ combines nearby events; nothing polls the server. Event arguments are
 not treated as player IDs. The core uses `ForEachPlayer`,
 `GetPlayerName`, and `GetCharacterIDByName` to identify contacts.
 The local player, NPC names beginning with *, and ambiguous or
-unconfirmed IDs are skipped.
+unconfirmed IDs are skipped. A fresh scan also runs every 10 seconds
+while reporting is allowed. Empty scans send no reports.
 
 Reports wait for the observer's sector to be acknowledged by
-`presence.update`. Only one report is sent at a time, and a contact
-is not sent repeatedly while it remains in the same sector. A new
-sector or scan replaces waiting contacts. The server independently
-checks `sighting_report` and `sighting_receive`.
+`presence.update`. A contact is reported as soon as it is found and
+renewed after 10 seconds if still visible. New scans replace waiting
+contacts, and a sector change clears the waiting set. One RPC is in
+flight at a time. Servers advertising `sighting_batch: 1` receive up
+to 64 players per report; older servers receive individual reports.
+The server independently checks `sighting_report` and
+`sighting_receive`.
 
 `GetSightings()` returns a fresh table, including `state`,
 `connection_id`, `character_id` when logged in, optional `reason`
@@ -401,10 +405,12 @@ States are `not_logged_in`, `unsupported`, `loading`, `paused`,
 256 recent reports, newest first. Each includes `name`,
 optional `vo_character_id`, `sector`, `sector_name`, `reported_at`
 (server Unix seconds), `age_seconds` (local seconds since receipt),
-and a copied `observer` table with Skynet ID, name and optional
-appearance fields. Reports with a VO ID replace older reports for
-that ID. Legacy reports are keyed by name. A report expires five
-minutes after receipt; no history is saved or replayed.
+optional `faction_id`, `guild_tag`, `sector_faction_id`, and a copied
+`observer` table with Skynet ID, name and optional appearance fields.
+Reports with a VO ID replace older reports for that ID, even when
+a different member reports the contact. Legacy reports are keyed by
+name. A report expires 30 seconds after receipt; no history is saved
+or replayed. Equal server timestamps are ordered by receipt.
 
 Listen for `SKYNET_CLIENT_SIGHTINGS` on a report or
 `SKYNET_CLIENT_SIGHTING_ACCESS` on access changes. Call
@@ -417,6 +423,10 @@ cannot reserve sighting actions.
 `/skynet sightings` displays the current cache and grants.
 `/skynet sightings probe` lists locally confirmed contacts without
 making a report. It helps test the native APIs in the game.
+`/skynet sightings hud on`, `off`, `toggle` and `status` control a
+passive HUD panel independent of alliance presence. When visible
+with active rows, a one-second local timer updates age and expiry.
+It never creates dialogs, takes focus, or polls the server.
 
 ### Native map research (retired experiment)
 

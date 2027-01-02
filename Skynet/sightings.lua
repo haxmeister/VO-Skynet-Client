@@ -5,7 +5,8 @@ return function(null, clock, copy_appearance, initial_state)
     local state, reason, alliance = initial_state or "loading", nil, nil
     local can_report, can_receive = false, false
     local sector, visible, sent, rows = nil, {}, {}, {}
-    local max_rows, lifetime = 256, 300000 -- five minutes, in game-clock ms
+    local max_rows, lifetime, renew = 256, 30000, 10000 -- game-clock ms
+    local observed_at, received_sequence = nil, 0
 
     local function integer(v, min, max)
         return type(v) == "number" and v >= min and v <= max and v == math.floor(v)
@@ -44,12 +45,12 @@ return function(null, clock, copy_appearance, initial_state)
 
     function cache.Sector(value)
         if value == sector then return end
-        sector, visible, sent = value, {}, {}
+        sector, visible, sent, observed_at = value, {}, {}, nil
     end
 
     -- A new game event may invalidate queued contacts before the delayed
     -- scan. Keep deduplication state, but wait for a fresh list to send.
-    function cache.Suspend() visible = {} end
+    function cache.Suspend() visible, observed_at = {}, nil end
 
     -- Replace the waiting set, not the whole cache. Never send a previously
     -- queued observation after the player leaves or the observer changes sector.
@@ -59,23 +60,36 @@ return function(null, clock, copy_appearance, initial_state)
         for _, player in ipairs(players) do
             if count >= max_rows then break end
             if id(player.id) and name(player.name) and not fresh[player.id] then
-                fresh[player.id] = player.name
+                fresh[player.id] = copy_appearance(player, {name = player.name, vo_character_id = player.id})
                 count = count + 1
             end
         end
         -- Once a contact leaves, a later encounter can be reported again.
         for key in pairs(sent) do if not fresh[key] then sent[key] = nil end end
-        visible = fresh
+        visible, observed_at = fresh, clock()
     end
 
-    function cache.NextReport(acknowledged)
+    function cache.NextReport(acknowledged, batch)
         if not cache.CanReport() or sector ~= acknowledged or not integer(sector, 1, 2147483647) then return end
-        for key, player_name in pairs(visible) do
-            if not sent[key] then
-                sent[key] = true -- do not loop on a rejected report
-                return {action = "sighting.report", name = player_name, vo_character_id = key, sector = sector}
+        local now = clock()
+        if type(now) ~= "number" or type(observed_at) ~= "number"
+            or now < observed_at or now - observed_at >= renew then return end
+        local players, keys = {}, {}
+        for key in pairs(visible) do keys[#keys+1] = key end
+        table.sort(keys)
+        for _, key in ipairs(keys) do
+            if not sent[key] or now < sent[key] or now - sent[key] >= renew then
+                sent[key] = now -- do not immediately retry rejected reports
+                local player = visible[key]
+                if not batch then
+                    return copy_appearance(player, {action = "sighting.report", name = player.name,
+                        vo_character_id = key, sector = sector})
+                end
+                players[#players+1] = player
+                if #players >= 64 then break end
             end
         end
+        if #players > 0 then return {action = "sighting.report_batch", sector = sector, players = players} end
     end
 
     local function purge(now)
@@ -112,12 +126,14 @@ return function(null, clock, copy_appearance, initial_state)
             if not oldest or row.received < oldest then oldest, oldest_key = row.received, k end
         end
         if not old and count >= max_rows then rows[oldest_key] = nil end
-        rows[key] = {
+        received_sequence = received_sequence + 1
+        rows[key] = copy_appearance(message, {
             name = message.name, vo_character_id = message.vo_character_id,
             sector = message.sector, sector_name = message.sector_name, reported_at = message.reported_at,
-            received = now,
+            received = now, received_sequence = received_sequence,
+            sector_faction_id = integer(message.sector_faction_id, 1, 2147483647) and message.sector_faction_id or nil,
             observer = copy_appearance(message.observer, {id = message.observer.id, name = message.observer.name}),
-        }
+        })
         return true
     end
 
@@ -137,8 +153,10 @@ return function(null, clock, copy_appearance, initial_state)
             data.sightings[#data.sightings + 1] = fresh
         end
         table.sort(data.sightings, function(a,b)
-            return a.reported_at > b.reported_at or (a.reported_at == b.reported_at and a.name < b.name)
+            return a.reported_at > b.reported_at
+                or (a.reported_at == b.reported_at and a.received_sequence > b.received_sequence)
         end)
+        for _, row in ipairs(data.sightings) do row.received_sequence = nil end
         return data
     end
     return cache

@@ -1,0 +1,27 @@
+-- Same passive widget builder as alliance presence, with a separate
+-- placement and a timer only while active sightings are displayed.
+return function(new_panel, session, in_game, character_label, remote_appearance, get_faction, make_timer)
+    local function rows(snapshot, clean, limit, neutral)
+        local lines, count = {}, #snapshot.sightings
+        for i = 1, math.min(count, limit) do
+            local row = snapshot.sightings[i]
+            local label, color = character_label(clean(row.name, 32), remote_appearance(row), neutral)
+            local info = get_faction(row.sector_faction_id)
+            local sector, sector_color = character_label(clean(row.sector_name, 28), info, neutral)
+            local standing = row.vo_character_id and session.GetStanding(row.vo_character_id)
+            local suffix = ""
+            if standing and standing.standing == "kos" then suffix = " \127FF5555KOS" .. neutral
+            elseif standing and standing.standing == "ally" then suffix = " \12766FF88ALLY" .. neutral end
+            lines[i] = color .. label .. neutral .. " - " .. sector_color .. sector .. neutral
+                .. " (" .. row.age_seconds .. "s)" .. suffix
+        end
+        if count == 0 then lines[1] = "No recent sightings" end
+        if count > limit then lines[#lines+1] = "+ " .. (count-limit) .. " more  (/skynet sightings)" end
+        return {"SKYNET | SIGHTINGS (" .. count .. ")", table.concat(lines, "\n")}, count
+    end
+    return new_panel(session, in_game, character_label, remote_appearance, get_faction, {
+        kind="sightings", snapshot=session.GetSightings, make_timer=make_timer,
+        ready=function(data) return data.can_receive and type(data.sightings) == "table" end,
+        rows=rows, top="%30", left="%12",
+    })
+end

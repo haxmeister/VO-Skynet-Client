@@ -64,9 +64,10 @@ local function change(value)
     env.ProcessEvent("SECTOR_CHANGED", value)
     env.ProcessEvent("SECTOR_LOADED")
 end
-local function login_reply(id, live)
+local function login_reply(id, live, batch)
     return '{"action":"account.login_result","ok":1,"player":{"id":7,"username":"User"},'
         .. (live and '"sighting_live":1,' or '')
+        .. (batch and '"sighting_batch":1,' or '')
         .. '"character":{"id":9,"player_id":7,"name":"Current Pilot","vo_character_id":' .. id .. '}}'
 end
 local socket, offset
@@ -99,10 +100,10 @@ end
 local function ack(value)
     reply('{"action":"presence.update_result","ok":1,"sector":' .. tostring(value) .. '}')
 end
-local function login(id, live)
+local function login(id, live, batch)
     assert(api.Login("User", "test password"))
     next_message("account.login")
-    reply(login_reply(id, live))
+    reply(login_reply(id, live, batch))
 end
 local function background()
     next_message("settings.get")
@@ -112,10 +113,10 @@ local function background()
     quiet()
 end
 
-local function fire_scan()
+local function fire_timer(delay)
     local fired
     for _, timer in ipairs(timers) do
-        if timer.delay == 250 and not timer.killed and not timer.fired then
+        if timer.delay == delay and not timer.killed and not timer.fired then
             assert(not fired, "multiple scan timers")
             fired = timer
         end
@@ -125,6 +126,7 @@ local function fire_scan()
     fired.fn()
     return fired
 end
+local function fire_scan() return fire_timer(250) end
 local function access(report, receive, alliance)
     next_message("sighting.access")
     reply('{"action":"sighting.access_result","ok":1,"alliance_id":' .. (alliance or "5")
@@ -221,8 +223,8 @@ access(0, 1)
 assert(not api.GetSightings().can_report and api.GetSightings().can_receive)
 event(321, 5, 203, "Visitor")
 assert(#api.GetSightings().sightings == 1)
-now = now + 299999
-assert(api.GetSightings().sightings[1].age_seconds == 299)
+now = now + 29999
+assert(api.GetSightings().sightings[1].age_seconds == 29)
 now = now + 1
 assert(#api.GetSightings().sightings == 0)
 env.ProcessEvent("PLAYER_ENTERED_SECTOR", 500)
@@ -258,3 +260,107 @@ ack(5598)
 background()
 assert(api.GetSightings().state == "unsupported")
 print("Sightings: event coalescing, identity, acknowledged sectors, permission invalidation, expiry, logout and old server: PASS")
+
+-- Current server: one batch RPC per scan, then a fresh scan/renewal
+-- at ten seconds. Keep the older server path above as a regression test.
+assert(api.Logout())
+next_message("account.logout")
+reply('{"action":"account.logout_result","ok":1}')
+sector, radar = 5597, {321, 500}
+login(123, true, true)
+update(5597)
+ack(5597)
+next_message("settings.get")
+reply('{"action":"settings.get_result","ok":0}')
+access(1, 1)
+next_message("standing.list")
+reply('{"action":"standing.list_result","ok":0}')
+assert(not api.Request({action="sighting.report_batch"}, "sighting.report_batch_result"))
+env.GetPlayerFaction = function(id) return id == 321 and 1 or 3 end
+env.GetGuildTag = function(id) return id == 321 and "TAG" or "" end
+env.FactionColor_RGB = {[1]="255 0 0", [3]="0 200 100"}
+env.rgbtohex = function(rgb)
+    return rgb == "255 0 0" and "\127FF0000" or rgb == "0 200 100" and "\12700C864" or nil
+end
+local function batch_report(count, where)
+    local msg = next_message("sighting.report_batch")
+    assert(msg.sector == where and msg.players[0] == count and not msg.alliance_id and not msg.observer)
+    return msg.players
+end
+local function batch_ack() reply('{"action":"sighting.report_batch_result","ok":1}') end
+fire_scan()
+local players = batch_report(2, 5597)
+assert(players[1].vo_character_id == 321 and players[1].guild_tag == "TAG" and players[1].faction_id == 1)
+assert(players[2].vo_character_id == 500 and players[2].faction_id == 3)
+batch_ack()
+quiet()
+now = now + 10000
+fire_timer(10000)
+players = batch_report(2, 5597)
+assert(players[1].vo_character_id == 321 and players[2].vo_character_id == 500)
+batch_ack()
+quiet()
+-- A contact leaves. Only the remaining contact receives a new lease.
+radar = {500}
+env.ProcessEvent("PLAYER_LEFT_SECTOR", 321)
+fire_scan()
+quiet()
+now = now + 10000
+fire_timer(10000)
+assert(batch_report(1, 5597)[1].vo_character_id == 500)
+batch_ack()
+quiet()
+-- Empty radar renewals are silent.
+radar = {}
+now = now + 10000
+fire_timer(10000)
+quiet()
+
+-- Exercise the real passive HUD command, independent of presence.
+local ui = dofile("tests/mock_presence_hud_ui.lua")()
+local hud, anchor = ui.hud()
+env.HUD, env.iup = hud, ui.api
+env.ProcessEvent("HUD_SHOW")
+cmd("sightings", "hud", "on")
+assert(saw("Sightings HUD: on") and ui.titles(anchor,true):find("No recent sightings",1,true))
+local function received(id, stamp, label, observer, extra)
+    reply('{"action":"sighting.reported","alliance_id":5,"vo_character_id":' .. id
+        .. ',"name":"' .. label .. '","sector":5597,"sector_name":"Odia M-14","reported_at":' .. stamp
+        .. ',"observer":{"id":' .. observer .. ',"name":"Scout"}' .. (extra or "") .. '}')
+end
+received(321, 300, "Visitor", 10, ',"guild_tag":"TAG","faction_id":1,"sector_faction_id":3')
+now = now + 1000
+received(500, 301, "New Pilot", 11)
+local body = ui.titles(anchor,true)
+assert(body:find("New Pilot",1,true) < body:find("[TAG] Visitor",1,true))
+assert(body:find("\127FF0000[TAG] Visitor\127B9F0F0 - \12700C864Odia M-14",1,true))
+now = now + 1000
+received(321, 302, "Visitor", 12, ',"guild_tag":"TAG","faction_id":1,"sector_faction_id":3')
+assert(#api.GetSightings().sightings == 2 and api.GetSightings().sightings[1].vo_character_id == 321)
+body = ui.titles(anchor,true)
+assert(body:find("[TAG] Visitor",1,true) < body:find("New Pilot",1,true))
+received(321, 299, "Stale", 13)
+assert(not ui.titles(anchor,true):find("Stale",1,true))
+-- No inbound reports needed for expiry or age updates.
+now = now + 29000
+fire_timer(1000)
+assert(ui.titles(anchor,true):find("Visitor",1,true) and not ui.titles(anchor,true):find("New Pilot",1,true))
+assert(ui.titles(anchor,true):find("(29s)",1,true))
+now = now + 1000
+fire_timer(1000)
+assert(ui.titles(anchor,true):find("No recent sightings",1,true) and not ui.titles(anchor,true):find("Visitor",1,true))
+-- Clear the HUD and cancel both scan and tick timers on lost access.
+received(321, 303, "Visitor", 10)
+invalidation(0)
+assert(ui.titles(anchor,false) == "")
+for _, timer in ipairs(timers) do
+    if timer.delay == 1000 or timer.delay == 10000 or timer.delay == 250 then
+        assert(timer.killed or timer.fired, "uncanceled sightings timer")
+    end
+end
+cmd("sightings", "hud", "off")
+assert(saw("Sightings HUD: off"))
+quiet()
+assert(api.Disconnect())
+ui.finish()
+print("Sighting lease batch renewals, independent HUD, most recent order, colors, expiry and permission loss: PASS")

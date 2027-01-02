@@ -1,10 +1,10 @@
 -- Ordinary plugin Lua. The entered/left event argument is not trusted as
 -- a character ID. Enumerate after the sector's player list has settled.
-return function(session, make_timer, context, foreach, player_name, lookup)
-    local observer, timer = {}, nil
+return function(session, make_timer, context, foreach, player_name, lookup, get_appearance)
+    local observer, timer, delay = {}, nil, nil
     local function cancel()
         local old = timer
-        timer = nil
+        timer, delay = nil, nil
         if old then pcall(function() old:Kill() end) end
     end
     local function valid_id(id)
@@ -31,7 +31,16 @@ return function(session, make_timer, context, foreach, player_name, lookup)
         for name, id in pairs(by_name) do
             if id then
                 local found, match = pcall(lookup, name)
-                if found and match == id then players[#players + 1] = {id = id, name = name} end
+                if found and match == id then
+                    local player = {id = id, name = name}
+                    if get_appearance then
+                        local ok, info = pcall(get_appearance, id)
+                        if ok and type(info) == "table" then
+                            player.faction_id, player.guild_tag = info.faction_id, info.guild_tag
+                        end
+                    end
+                    players[#players + 1] = player
+                end
             end
         end
         local still, current, current_id = pcall(context)
@@ -40,23 +49,33 @@ return function(session, make_timer, context, foreach, player_name, lookup)
         return players, sector
     end
 
-    function observer.Schedule()
+    local arm
+    arm = function(ms)
         if not session.CanReportSightings() then return end
-        session.SuspendSightings()
-        if timer then return end
+        if timer then
+            if delay == 250 then return end
+            cancel()
+        end
         local ok, next_timer = pcall(make_timer)
         if not ok or not next_timer then return end
-        timer = next_timer
+        timer, delay = next_timer, ms
         local armed, result = pcall(function()
-            return next_timer:SetTimeout(250, function()
+            return next_timer:SetTimeout(ms, function()
                 if timer ~= next_timer then return end
-                timer = nil
+                timer, delay = nil, nil
                 if not session.CanReportSightings() then return end
+                session.SuspendSightings()
                 local players, sector = observer.Scan()
                 if players then session.ObserveSightings(sector, players) end
+                if session.CanReportSightings() and not timer then arm(10000) end
             end)
         end)
         if (not armed or result == false) and timer == next_timer then cancel() end
+    end
+    function observer.Schedule()
+        if not session.CanReportSightings() then return end
+        session.SuspendSightings()
+        arm(250)
     end
     observer.Reset = cancel
     return observer

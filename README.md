@@ -62,6 +62,7 @@ To test live communication, start the updated local SkyNet server
 | `/skynet presence refresh` | Requests a fresh live roster. |
 | `/skynet presence hud [on\|off\|toggle\|status]` | Controls the flight HUD presence panel. |
 | `/skynet sightings` | Lists recent alliance sightings. |
+| `/skynet sightings hud [on\|off\|toggle\|status]` | Controls the player sightings HUD panel. |
 | `/skynet sightings refresh` | Checks sighting permissions again and clears the local sighting cache. |
 | `/skynet sightings probe` | Lists confirmed local player contacts without reporting them. |
 | `/skynet standing` | Shows the alliance cache status. |
@@ -323,20 +324,26 @@ It does not change game map colors or notes.
 
 A sighting means an alliance member saw another player in a sector.
 The player does not need Skynet or a Skynet account. A sighting is
-not a live location. Unlike presence, sighting reports expire after
-five minutes in memory.
+not a guaranteed live location. Sightings expire after 30 seconds
+unless an alliance member sees the player again.
 
 On a supported server, the core checks your reporting and receiving
 permissions at login. It checks for players when you change sectors
 or players enter or leave your sector. It skips your own character,
-NPC names beginning with *, and contacts it cannot identify. It does
-not repeatedly report the same contact while they remain in your
-sector. Reports are sent only to allowed members of your own alliance.
+NPC names beginning with *, and contacts it cannot identify. It
+rechecks visible contacts every 10 seconds and renews their sightings.
+New contacts are reported promptly. Renewals stop when a contact leaves.
+Reports are batched when the server supports it and sent only to
+allowed members of your own alliance.
 
 Use `/skynet sightings` to check grants and see recent reports,
 including the sector, report age and observer. Use
 `/skynet sightings probe` to check which local contacts VO exposes.
-Sightings are not shown in the HUD yet.
+Run `/skynet sightings hud on` to show up to six recent players on
+the flight HUD, newest first, with their guild tags, faction colors,
+sector, age, and known ally or KOS status. The panel updates its age
+and removes expired rows on its own. It starts off and can be turned
+off independently of the alliance presence HUD.
 
 ### Alliance standings and warranties
 
