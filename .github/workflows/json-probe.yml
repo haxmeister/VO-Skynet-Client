@@ -40,8 +40,8 @@ jobs:
         run: lua${{ matrix.lua }} tests/mock_vo.lua
       - name: Test alliance presence lifecycle
         run: lua${{ matrix.lua }} tests/mock_presence.lua
-      - name: Test native alliance presence markers
-        run: lua${{ matrix.lua }} tests/mock_native_presence_map.lua
+      - name: Test the passive native alliance presence HUD
+        run: lua${{ matrix.lua }} tests/mock_native_presence_hud.lua
       - name: Test player sighting lifecycle
         run: lua${{ matrix.lua }} tests/mock_sightings.lua
       - name: Test the native chat adapter
@@ -50,8 +50,6 @@ jobs:
         run: lua${{ matrix.lua }} tests/mock_native_target.lua
       - name: Test native character information
         run: lua${{ matrix.lua }} tests/mock_native_charinfo.lua
-      - name: Test the read-only intelligence probe
-        run: lua${{ matrix.lua }} tests/mock_intelligence_probe.lua
       - name: Check out pinned JSONTestSuite corpus
         uses: actions/checkout@v4
         with:

@@ -12,8 +12,6 @@ local probe_ok, probe = pcall(dofile, "tests/json_probe.lua")
 -- module handles here instead of loading files in later game callbacks.
 local frame_ok, framer = pcall(dofile, "Skynet/u32be.lua")
 local frame_probe_ok, frame_probe = pcall(dofile, "tests/frame_probe.lua")
-local intel_probe_ok, intel_probe = pcall(dofile, "tests/intelligence_probe.lua")
-local navmap_probe_ok, navmap_probe = pcall(dofile, "tests/navmap_probe.lua")
 local transport_ok, transport = pcall(function()
     if not tcp_ok or not json_ok or not frame_ok then
         error("dependency load failed")
@@ -98,7 +96,7 @@ if account_warning then report_error(account_warning) end
 -- A persistent development session. Saved login is opt-in; no retry loop.
 -- All modules are loaded during initialization.
 local session, maybe_auto_login, target_notice, native_chat, native_charinfo, refresh_presence, sighting_observer
-local login_attempted, native_presence_map
+local login_attempted, presence_hud
 local in_game, auto_attempted, unloading, initialized = false, false, false, false
 
 -- These preferences control the native chat window, not delivery to UI
@@ -247,11 +245,11 @@ local function emit(name, data)
         or (name == "SKYNET_CLIENT_ACCOUNT" and (data.state == "logging_out" or data.state == "logged_out"))) then
         pcall(native_charinfo.Reset)
     end
-    if native_presence_map and (name == "SKYNET_CLIENT_PRESENCE"
+    if presence_hud and (name == "SKYNET_CLIENT_PRESENCE"
         or name == "SKYNET_CLIENT_ACCOUNT"
         or (name == "SKYNET_CLIENT_STATE" and data.state == "disconnected")) then
-        local updated = pcall(native_presence_map.StateChanged)
-        if not updated then report_error("Native presence map update failed") end
+        local updated = pcall(presence_hud.StateChanged)
+        if not updated then report_error("Native presence HUD update failed") end
     end
     local connected = name == "SKYNET_CLIENT_STATE" and data.state == "connected"
     local ok = pcall(function() ProcessEvent(name, data) end)
@@ -465,62 +463,6 @@ local function inspect_target(verbose, quiet)
         return name, lookup_id
     end
     target_error(verbose and "Target ID agreement: NOT CONFIRMED" or "Target ID could not be confirmed; try again")
-end
-
-local function run_intelligence_probe()
-    if not in_game or unloading then report_error("Enter the game first"); return end
-    if not intel_probe_ok or type(intel_probe) ~= "function" then
-        report_error("Intelligence probe unavailable")
-        return
-    end
-    -- The game may accept log_print without actually writing a log.
-    -- Use the same visible output as the other manual SkyNet probes.
-    report("Intelligence probe started")
-    local ran = pcall(intel_probe, report)
-    if ran then
-        report("Intelligence probe complete")
-    else
-        report_error("Intelligence probe failed")
-    end
-end
-
-local function run_navmap_probe(action, sector_id, source_id)
-    if not in_game or unloading then report_error("Enter the game first"); return end
-    if not navmap_probe_ok or type(navmap_probe) ~= "table" then
-        report_error("Navmap probe unavailable"); return
-    end
-    local function color_result(ok, message)
-        if ok then report(message) else report_error(message) end
-    end
-    if action == "color" then
-        local ran, ok, message = pcall(navmap_probe.Paint, function() return Timer() end, color_result, sector_id)
-        if ran then color_result(ok, message) else report_error("Navmap color test failed; reload the interface") end
-        return
-    elseif action == "sharedcolor" then
-        -- Capture both IDs in the closure instead of relying on the
-        -- game's protected-call argument forwarding.
-        local ran, ok, message = pcall(function()
-            return navmap_probe.PaintShared(function() return Timer() end, color_result, sector_id, source_id)
-        end)
-        if ran then color_result(ok, message) else report_error("Shared map color test failed") end
-        return
-    elseif action == "sharedclear" then
-        local ran, ok, message = pcall(navmap_probe.ClearShared)
-        if ran then color_result(ok, message) else report_error("Shared map color cleanup failed") end
-        return
-    elseif action == "notes" then
-        local ran, ok, message = pcall(navmap_probe.Notes, report, sector_id)
-        if not ran then report_error("Map notes probe failed")
-        elseif not ok then report_error(message) end
-        return
-    elseif action == "clear" then
-        local ran, ok, message = pcall(navmap_probe.Clear)
-        if ran then color_result(ok, message) else report_error("Navmap color reset failed; reload the interface") end
-        return
-    end
-    report("Navmap probe started")
-    local ran = pcall(navmap_probe.Run, report)
-    if ran then report("Navmap probe complete") else report_error("Navmap probe failed") end
 end
 
 local function run_target_probe()
@@ -852,26 +794,26 @@ end
 local function presence_command(args)
     if not ready() then return end
     if args[2] then
-        if string.lower(args[2]) == "map" then
-            if not native_presence_map then report_error("Native presence map unavailable"); return end
+        if string.lower(args[2]) == "hud" then
+            if not presence_hud then report_error("Native presence HUD unavailable"); return end
             local option = args[3] and string.lower(args[3]) or "status"
-            local methods = {on = native_presence_map.Enable, off = native_presence_map.Disable,
-                refresh = native_presence_map.Refresh}
+            local methods = {on = presence_hud.Enable, off = presence_hud.Disable,
+                toggle = presence_hud.Toggle}
             if args[4] or (option ~= "status" and not methods[option]) then
-                report_error("Usage: /skynet presence map [on | off | status | refresh]")
+                report_error("Usage: /skynet presence hud [on | off | toggle | status]")
                 return
             end
             if methods[option] then
                 local called, ok, err = pcall(methods[option])
-                if not called then report_error("Native presence map command failed"); return end
+                if not called then report_error("Native presence HUD command failed"); return end
                 if not ok then report_error(err); return end
             end
-            report("Alliance map: " .. native_presence_map.Status())
+            report("Alliance HUD: " .. presence_hud.Status())
         elseif string.lower(args[2]) == "refresh" and not args[3] then
             local ok, err = session.RefreshPresence()
             if not ok then report_error("Presence refresh not sent: " .. tostring(err))
             else report("Refreshing live presence") end
-        else report_error("Usage: /skynet presence [refresh | map [on | off | status | refresh]]") end
+        else report_error("Usage: /skynet presence [refresh | hud [on | off | toggle | status]]") end
         return
     end
     local cache = session.GetPresence()
@@ -934,7 +876,7 @@ local function help()
     report("/skynet settings refresh - Refresh plugin settings from the server")
     report("/skynet presence - List online alliance characters and sectors")
     report("/skynet presence refresh - Reload the live alliance roster")
-    report("/skynet presence map [on | off | status | refresh] - Native alliance map markers")
+    report("/skynet presence hud [on | off | toggle | status] - Native alliance presence panel")
     report("/skynet sightings - List recent alliance sightings")
     report("/skynet sightings refresh - Refresh sighting access")
     report("/skynet sightings probe - List confirmed local contacts without sending a report")
@@ -949,10 +891,6 @@ local function help()
     report("/skynet test framing - Test message framing")
     report("/skynet test target - Compare the current target's VO character IDs")
     report("/skynet test faction - Check native faction colors and guild tag")
-    report("/skynet test intelligence - Inspect native HUD and map anchors")
-    report("/skynet test navmap [color [sector-id] | clear | notes <sector-id>] - Inspect or test one navigation-map color")
-    report("/skynet test navmap sharedcolor <target-id> <source-id> - Temporary shared native color")
-    report("/skynet test navmap sharedclear - Clear shared test color")
     report("/skynet chat public <message> - Send to Skynet public chat")
     report("/skynet chat alliance <message> - Send to Skynet alliance chat")
     report("/say_public and /say_alliance - Open native flight chat prompts")
@@ -965,7 +903,7 @@ local commands = {
     ping = ping, help = help,
 }
 local tests = {json = run_probe, framing = run_frame_probe, target = run_target_probe,
-    faction = run_faction_probe, intelligence = run_intelligence_probe, navmap = run_navmap_probe}
+    faction = run_faction_probe}
 
 -- VO calls command handlers with the command name and a table of words.
 -- Keep the command name separate from its subcommands and arguments.
@@ -1009,22 +947,8 @@ RegisterUserCommand("skynet", function(_, args)
     end
     if name == "test" then
         local test = args[2] and tests[string.lower(args[2])]
-        if test == run_navmap_probe and args[3] ~= nil then
-            local action = string.lower(args[3])
-            if action == "sharedcolor" and args[4] and args[5] and not args[6] then
-                test(action, args[4], args[5])
-            elseif action == "sharedclear" and not args[4] then
-                test(action)
-            elseif args[5] or (action ~= "color" and action ~= "clear" and action ~= "notes")
-                or (action == "clear" and args[4]) or (action == "notes" and not args[4]) then
-                report_error("Usage: /skynet test navmap [color [sector-id] | clear | notes <sector-id> | sharedcolor <target-id> <source-id> | sharedclear]")
-            else
-                test(action, args[4])
-            end
-            return
-        end
         if not test or args[3] ~= nil then
-            report_error("Usage: /skynet test [json | framing | target | faction | intelligence | navmap]")
+            report_error("Usage: /skynet test [json | framing | target | faction]")
             return
         end
         test()
@@ -1070,12 +994,12 @@ if session then
     end)
     if chat_ok then native_chat = chat_result
     else report_error("Native chat adapter unavailable") end
-    local map_ok, map_result = pcall(function()
-        return dofile("Skynet/native_presence_map.lua")(session, dofile("Skynet/native_navmap.lua"),
-            function() return Timer() end, function() return in_game and not unloading end, report_error)
+    local presence_ok, presence_result = pcall(function()
+        return dofile("Skynet/native_presence_hud.lua")(session,
+            function() return in_game and not unloading end)
     end)
-    if map_ok then native_presence_map = map_result
-    else report_error("Native presence map unavailable") end
+    if presence_ok then presence_hud = presence_result
+    else report_error("Native presence HUD unavailable") end
     sighting_observer = dofile("Skynet/sighting_observer.lua")(session, function() return Timer() end,
         function()
             if unloading or not in_game or not already_in_game() then return end
@@ -1092,12 +1016,8 @@ if session then
 
     local lifecycle = {}
     function lifecycle:UNLOAD_INTERFACE()
-        if native_presence_map then pcall(native_presence_map.StopGame) end
-        if navmap_probe_ok and type(navmap_probe) == "table" then
-            pcall(navmap_probe.Clear)
-            pcall(navmap_probe.ClearShared)
-        end
         unloading, in_game = true, false
+        if presence_hud then pcall(presence_hud.StopGame) end
         sighting_observer.Reset()
         if native_chat then pcall(native_chat.StopGame) end
         if target_notice then target_notice.Stop() end
@@ -1105,12 +1025,8 @@ if session then
         session.Stop()
     end
     function lifecycle:PLAYER_LOGGED_OUT()
-        if native_presence_map then pcall(native_presence_map.StopGame) end
-        if navmap_probe_ok and type(navmap_probe) == "table" then
-            pcall(navmap_probe.Clear)
-            pcall(navmap_probe.ClearShared)
-        end
         in_game, auto_attempted = false, false
+        if presence_hud then pcall(presence_hud.StopGame) end
         sighting_observer.Reset()
         if native_chat then pcall(native_chat.StopGame) end
         if target_notice then target_notice.Reset() end
@@ -1122,9 +1038,18 @@ if session then
         if unloading then return end
         if not in_game then in_game, auto_attempted = true, false end
         if native_chat then pcall(native_chat.Resume) end
-        if native_presence_map then pcall(native_presence_map.Resume) end
+        if presence_hud then pcall(presence_hud.HUDShown) end
         maybe_auto_connect()
         maybe_auto_login()
+    end
+    function lifecycle:HUD_SHOW()
+        if presence_hud and not unloading then pcall(presence_hud.HUDShown) end
+    end
+    function lifecycle:HUD_HIDE()
+        if presence_hud and not unloading then pcall(presence_hud.HUDHidden) end
+    end
+    function lifecycle:HUD_RELOADED()
+        if presence_hud and not unloading then pcall(presence_hud.HUDShown) end
     end
     function lifecycle:PLAYER_ENTERED_SECTOR()
         if native_chat and not unloading then pcall(native_chat.Resume) end
@@ -1147,6 +1072,7 @@ if session then
     function lifecycle:SECTOR_LOADED()
         refresh_presence()
         sighting_observer.Schedule()
+        if presence_hud and not unloading then pcall(presence_hud.StateChanged) end
     end
     function lifecycle:CHARINFOMENU_TOGGLE()
         if native_charinfo and not unloading then pcall(native_charinfo.Toggle) end
@@ -1159,6 +1085,9 @@ if session then
     RegisterEvent(lifecycle, "PLAYER_LOGGED_OUT")
     RegisterEvent(lifecycle, "SERVER_DISCONNECTED")
     RegisterEvent(lifecycle, "PLAYER_ENTERED_GAME")
+    pcall(RegisterEvent, lifecycle, "HUD_SHOW")
+    pcall(RegisterEvent, lifecycle, "HUD_HIDE")
+    pcall(RegisterEvent, lifecycle, "HUD_RELOADED")
     RegisterEvent(lifecycle, "PLAYER_ENTERED_SECTOR")
     pcall(RegisterEvent, lifecycle, "PLAYER_LEFT_SECTOR")
 
@@ -1196,7 +1125,7 @@ if session then
     initialized = true
     if not in_game and not unloading then in_game = already_in_game() end
     -- Also start native adapters when VO reloads the interface in-game.
-    if native_presence_map and not unloading then pcall(native_presence_map.Resume) end
+    if presence_hud and not unloading then pcall(presence_hud.HUDShown) end
     if native_chat and not unloading then pcall(native_chat.Resume) end
     maybe_auto_connect()
     maybe_auto_login()

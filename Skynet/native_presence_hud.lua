@@ -1,0 +1,282 @@
+-- A passive, optional flight HUD panel. Never create/show a dialog:
+-- VO's HUD must retain keyboard and mouse focus. No timers or RPCs.
+return function(session, in_game)
+    local adapter = {}
+    local wanted, hud_shown = false, true
+    local status, shown_count = "off", 0
+    local records, limit, max_records = {}, 6, 8
+
+    local function get(fn)
+        local ok, value = pcall(fn)
+        if ok then return value end
+    end
+    local function call(fn, ...)
+        local ok, value = pcall(fn, ...)
+        return ok and value ~= false, value
+    end
+    local function api_for_hud()
+        local api = get(function() return iup end)
+        if type(api) ~= "table" then return end
+        for _, name in ipairs({"GetType", "GetParent", "label", "vbox", "Append", "Map", "Refresh", "Detach", "Destroy"}) do
+            if type(get(function() return api[name] end)) ~= "function" then return end
+        end
+        return api
+    end
+    local function kind(api, w)
+        if type(w) == "userdata" then return get(function() return api.GetType(w) end) end
+    end
+    local function parent(api, w)
+        return get(function() return api.GetParent(w) end)
+    end
+    local function find(hud, anchor)
+        for _, r in ipairs(records) do
+            if r.hud == hud and r.anchor == anchor then return r end
+        end
+    end
+    local function locate()
+        if not in_game() then return end
+        local hud = get(function() return HUD end)
+        local api = api_for_hud()
+        if type(hud) ~= "table" or not api then return end
+        -- The original Skynet/Skynet2 used this dedicated overlay layer.
+        -- Current HUDs can also have empty auxiliary boxes. Never use
+        -- ordinary target, chat, weapons, radar, or navigation widgets.
+        for _, r in ipairs(records) do
+            if r.hud == hud and get(function() return hud[r.name] end) == r.anchor
+                and kind(api, r.anchor) then
+                return {api=api, hud=hud, anchor=r.anchor, name=r.name, overlay=r.name == "pluginlayer"}
+            end
+        end
+        local plugin = get(function() return hud.pluginlayer end)
+        local plugin_kind = kind(api, plugin)
+        if plugin_kind and plugin_kind ~= "dialog" and plugin_kind ~= "label"
+            and type(get(function() return api.hbox end)) == "function"
+            and type(get(function() return api.fill end)) == "function" then
+            return {api=api, hud=hud, anchor=plugin, name="pluginlayer", overlay=true}
+        end
+        for _, name in ipairs({"layer3_other1", "layer3_other2"}) do
+            local anchor = get(function() return hud[name] end)
+            local class = kind(api, anchor)
+            if (class == "vbox" or class == "hbox")
+                and (find(hud, anchor) or get(function() return anchor[1] end) == nil) then
+                return {api=api, hud=hud, anchor=anchor, name=name}
+            end
+        end
+    end
+    local function owned(current, r)
+        if not current or not r or current.hud ~= r.hud or current.anchor ~= r.anchor
+            or not r.group or parent(r.api, r.group) ~= r.anchor then return false end
+        for _, w in ipairs(r.labels) do
+            if kind(r.api, w) ~= "label" or parent(r.api, w) ~= r.content then return false end
+        end
+        -- Prove that the label box is still inside our appended group.
+        local w = r.content
+        for _ = 1, 5 do
+            if w == r.group then return true end
+            w = parent(r.api, w)
+            if not w then return false end
+        end
+        return false
+    end
+    local function set(w, key, value)
+        if get(function() return w[key] end) == value then return true, false end
+        local ok = call(function() w[key] = value end)
+        return ok and get(function() return w[key] end) == value, true
+    end
+    local function hide(current, r)
+        if not owned(current, r) then return end
+        local changed = false
+        local _, touched = set(r.group, "visible", "NO")
+        changed = touched
+        for _, w in ipairs(r.labels) do
+            local _, updated = set(w, "title", "")
+            changed = changed or updated
+        end
+        if changed then call(r.api.Refresh, r.group) end
+    end
+    local function hide_current()
+        if #records == 0 then return end
+        local current = locate()
+        if current then hide(current, find(current.hud, current.anchor)) end
+    end
+    local function remove(current, r)
+        if not owned(current, r) then return end
+        hide(current, r)
+        if not call(r.api.Detach, r.group) or parent(r.api, r.group) ~= nil then return end
+        if call(r.api.Destroy, r.group) then
+            for i, record in ipairs(records) do
+                if record == r then table.remove(records, i); break end
+            end
+            call(r.api.Refresh, r.anchor)
+        end
+    end
+
+    local function create(current)
+        if #records >= max_records then return end
+        local api = current.api
+        -- Target ship label uses the native numeric font. Old Skynet
+        -- also used Font.H3 * HUD_SCALE; fall back to that if available.
+        local font = get(function() return tonumber(current.hud.targetshiptype.font) end)
+            or get(function() return Font.H3 * HUD_SCALE * 0.75 end)
+        if type(font) ~= "number" or font <= 0 or font >= math.huge then return end
+        local r = {hud=current.hud, anchor=current.anchor, name=current.name, api=api, labels={}}
+        records[#records+1] = r -- reserve once; do not loop on partial construction
+        local detached = {}
+        local function make(name, props)
+            local w = get(function() return api[name](props) end)
+            if not kind(api, w) or parent(api, w) ~= nil then return end
+            detached[#detached+1] = w
+            return w
+        end
+        local function discard()
+            -- Identify disjoint roots before destroying any widget;
+            -- Destroy can recursively invalidate all its children.
+            local roots = {}
+            for _, w in ipairs(detached) do
+                if kind(api, w) and parent(api, w) == nil then roots[#roots+1] = w end
+            end
+            for _, w in ipairs(roots) do call(api.Destroy, w) end
+            r.group, r.content, r.labels = nil, nil, {}
+        end
+        local props = {gap=1, margin="7x4", alignment="ALEFT", expand="NO"}
+        for i = 1, limit+2 do
+            local w = make("label", {title="", font=font, expand="HORIZONTAL",
+                alignment="ALEFT", fgcolor=i == 1 and "255 180 85" or "185 240 240"})
+            if not w then discard(); return end
+            props[i], r.labels[i] = w, w
+        end
+        r.content = make("vbox", props)
+        if not r.content then discard(); return end
+        local panel = r.content
+        if type(get(function() return api.hudrightframe end)) == "function" then
+            local frame = make("hudrightframe", {r.content, border="2 2 2 2", expand="NO"})
+            if frame then panel = frame
+            elseif parent(api, r.content) ~= nil then discard(); return end
+        end
+        if current.overlay then
+            -- Bottom-centre position follows the user's older Skynet2
+            -- overlay. Only passive fill/box/label objects are used.
+            local left, right = make("fill", {}), make("fill", {})
+            local top, bottom = make("fill", {size="%68"}), make("fill", {})
+            if not left or not right or not top or not bottom then discard(); return end
+            local row = make("hbox", {left, panel, right, expand="HORIZONTAL"})
+            if not row then discard(); return end
+            r.group = make("vbox", {top, row, bottom, expand="YES", alignment="ACENTER", visible="NO"})
+        else
+            r.group = panel
+        end
+        if not r.group then discard(); return end
+        if not set(r.group, "visible", "NO") then discard(); return end
+        if not call(api.Append, r.anchor, r.group) or not owned(current, r) then
+            if owned(current, r) then remove(current, r)
+            elseif parent(api, r.group) == nil then discard() end
+            return
+        end
+        local ok, result = call(api.Map, r.group)
+        if not ok or (type(result) == "number" and result ~= 0) or not owned(current, r) then
+            remove(current, r)
+            return
+        end
+        r.ready = true
+        return r
+    end
+
+    local function clean(value, max)
+        if type(value) ~= "string" or value == "" then return "Unknown" end
+        value = value:gsub("%c", "?")
+        if #value > max then value = value:sub(1, max-3) .. "..." end
+        return value
+    end
+    local function rows(snapshot)
+        local titles, count = {}, 0
+        for _, row in ipairs(snapshot.characters) do
+            if row.id ~= snapshot.character_id then
+                count = count+1
+                if count <= limit then
+                    titles[count+1] = clean(row.name, 32) .. " - "
+                        .. (row.sector and clean(row.sector_name, 28) or "Unknown sector")
+                end
+            end
+        end
+        titles[1] = "SKYNET | ALLIANCE (" .. count .. ")"
+        if count == 0 then titles[2] = "No other members online" end
+        if count > limit then titles[limit+2] = "+ " .. (count-limit) .. " more  (/skynet presence)" end
+        return titles, count
+    end
+
+    function adapter.StateChanged()
+        shown_count = 0
+        if not wanted then hide_current(); status = "off"; return end
+        if not in_game() then status = "waiting for game"; return end
+        local snapshot = session.GetPresence()
+        if snapshot.state ~= "ready" or type(snapshot.characters) ~= "table" then
+            hide_current()
+            status = "roster: " .. tostring(snapshot.state)
+            return
+        end
+        local current = locate()
+        if not current then status = "no supported HUD layer"; return end
+        local r = find(current.hud, current.anchor)
+        if not hud_shown then
+            hide(current, r); status = "waiting for flight HUD"; return
+        end
+        if not r then r = create(current) end
+        if not r or not r.ready or not owned(current, r) then
+            hide(current, r); status = "HUD panel unavailable"; return
+        end
+        local titles, count = rows(snapshot)
+        local ok, changed = set(r.group, "visible", "YES")
+        if not ok then hide(current, r); status = "HUD panel unavailable"; return end
+        for i, w in ipairs(r.labels) do
+            local title = titles[i] or ""
+            local text_ok, updated = set(w, "title", title)
+            local vis_ok, vis_changed = set(w, "visible", title ~= "" and "YES" or "NO")
+            if not text_ok or not vis_ok then hide(current, r); status = "HUD panel unavailable"; return end
+            changed = changed or updated or vis_changed
+        end
+        if changed and not call(r.api.Refresh, r.group) then
+            hide(current, r); status = "HUD refresh failed"; return
+        end
+        shown_count = count
+        status = "visible via HUD." .. current.name
+    end
+    function adapter.Enable()
+        wanted = true
+        adapter.StateChanged()
+        return true
+    end
+    function adapter.Disable()
+        wanted = false
+        if #records > 0 then
+            local current = locate()
+            if current then remove(current, find(current.hud, current.anchor)) end
+        end
+        adapter.StateChanged()
+        return true
+    end
+    function adapter.Toggle()
+        if wanted then return adapter.Disable() else return adapter.Enable() end
+    end
+    function adapter.HUDShown()
+        hud_shown = true
+        adapter.StateChanged()
+    end
+    function adapter.HUDHidden()
+        hud_shown = false
+        hide_current()
+        shown_count = 0
+        status = wanted and "waiting for flight HUD" or "off"
+    end
+    function adapter.StopGame()
+        -- Native widgets may already be destroyed during teardown.
+        -- Never dereference them after the game's in_game flag clears.
+        if in_game() then hide_current() end
+        hud_shown, shown_count = false, 0
+        status = wanted and "waiting for game" or "off"
+    end
+    function adapter.Status()
+        return (wanted and "on" or "off") .. " (" .. status .. "; " .. shown_count
+            .. (shown_count == 1 and " other member online)" or " other members online)")
+    end
+    return adapter
+end

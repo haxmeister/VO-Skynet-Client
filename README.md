@@ -51,12 +51,6 @@ To test live communication, start the updated local SkyNet server
 | `/skynet account character` | Shows the current VO character name and permanent ID. |
 | `/skynet test target` | Compares two local VO lookups for a targeted player. |
 | `/skynet test faction` | Shows the native player faction colors and current character guild tag. |
-| `/skynet test intelligence` | Inspects native HUD and navigation-map anchors without changing them. |
-| `/skynet test navmap` | Inspects the confirmed navigation map and its attribute names. |
-| `/skynet test navmap notes <sector-id>` | Reads the shared native notes record shape and map color, without writing notes. |
-| `/skynet test navmap sharedcolor <target-id> <source-id>` | Copies a native color temporarily into a blank sector's shared data. |
-| `/skynet test navmap sharedclear` | Clears the shared color test. |
-| `/skynet test navmap color [sector-id]\|clear` | Tests a temporary color on one selected sector, or clears the test. |
 | `/skynet account set <username> <password>` | Saves game credentials for the current server. |
 | `/skynet account clear` | Clears saved game credentials and turns off automatic login. |
 | `/skynet account auto [on/off]` | Shows or saves the automatic login preference. |
@@ -66,7 +60,7 @@ To test live communication, start the updated local SkyNet server
 | `/skynet settings refresh` | Requests fresh plugin settings from the server. |
 | `/skynet presence` | Lists online alliance characters and their sectors. |
 | `/skynet presence refresh` | Requests a fresh live roster. |
-| `/skynet presence map [on\|off\|status\|refresh]` | Controls native alliance map markers. |
+| `/skynet presence hud [on\|off\|toggle\|status]` | Controls the flight HUD presence panel. |
 | `/skynet sightings` | Lists recent alliance sightings. |
 | `/skynet sightings refresh` | Checks sighting permissions again and clears the local sighting cache. |
 | `/skynet sightings probe` | Lists confirmed local player contacts without reporting them. |
@@ -303,26 +297,24 @@ Only members of your current alliance with permission can read it.
 Logout, disconnect and closing VO remove your session's presence
 from the server. No location reports or lists are saved by the client.
 
-#### Native map markers (experimental)
+#### Alliance presence HUD
 
-Use `/skynet presence map on` to show live alliance members on the
-native ship PDA's system map. Each occupied sector gets a cyan color,
-even if several members are there. Your own character is not marked.
-Existing game and plugin colors are left alone.
+Run `/skynet presence hud on` to see alliance members on your
+flight HUD. The panel shows up to six other online characters
+and their current sectors, with a count if more are online.
+Unknown locations remain marked as unknown. Your own character
+is left out because you already know your location.
 
-Markers follow the live roster as members move, leave, or lose access.
-Closing the map does not require a new server request. A small local
-timer checks for a reopened or rebuilt map while markers are needed.
-The adapter does not save markers or poll the server.
+Use `/skynet presence hud off` to remove the panel,
+`/skynet presence hud toggle` to switch it on or off, and
+`/skynet presence hud status` to check its state. It starts off
+each time the interface loads.
 
-Use `/skynet presence map status` to see the current state, or
-`/skynet presence map refresh` to redraw from the local roster.
-Use `/skynet presence map off` to remove Skynet's colors. The map
-starts disabled each time the interface loads. The ship PDA layout
-has been verified in flight. The experimental docked PDA fallback
-looks for a visible native navigation map in the station dialog;
-it still needs live testing. Other layouts and universe-level markers
-have not been verified. Sightings are not shown on the map.
+The panel uses the live roster in memory. It adds no network
+requests or timers. If access is lost, the panel hides and clears
+its contents. It uses passive native HUD widgets, never a dialog
+or input control, so it does not take focus away from the game.
+It does not change game map colors or notes.
 
 ### Alliance sightings
 
@@ -341,7 +333,7 @@ sector. Reports are sent only to allowed members of your own alliance.
 Use `/skynet sightings` to check grants and see recent reports,
 including the sector, report age and observer. Use
 `/skynet sightings probe` to check which local contacts VO exposes.
-No native HUD or map display is added yet.
+Sightings are not shown in the HUD yet.
 
 ### Alliance standings and warranties
 
@@ -488,7 +480,9 @@ lua tests/mock_vo.lua
 lua tests/mock_native_chat.lua
 lua tests/mock_native_target.lua
 lua tests/mock_native_charinfo.lua
-lua tests/mock_intelligence_probe.lua
+lua tests/mock_presence.lua
+lua tests/mock_sightings.lua
+lua tests/mock_native_presence_hud.lua
 ```
 
 Or use `texlua tests/run_json_probe.lua` if you have TeX Live. The command

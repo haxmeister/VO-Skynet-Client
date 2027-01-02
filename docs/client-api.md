@@ -344,30 +344,27 @@ The generic `Request` API cannot send presence actions
 or reserve presence reply or event actions. Reporting location
 remains owned by the core, not UI plugins.
 
-#### Native presence map
+#### Native presence HUD
 
-The optional native adapter reads `GetPresence()` on presence and
-account events, using only a ready roster. It skips the local Skynet
-character ID and unknown sectors, and combines members in the same
-sector into one cyan `COLOR<sector ID>` attribute. It does not use
-the clicked map item or add system notes. The adapter accepts sector
-IDs 1 through 8448 and at most 256 distinct sectors; larger sets are
-hidden rather than partially drawn.
+The optional adapter reads `GetPresence()` on presence and
+account events. It shows only a ready roster, ignores the local
+Skynet character ID, and includes up to six other characters and
+their sector names. Unknown sectors get an explicit label.
+A final line shows the number of additional online members.
 
-It checks the native PDA map every 500 ms only while there are
-colors to draw or remove. The ship PDA uses its verified widget
-chain; the experimental station fallback finds a single visible
-navmap within the current station dialog and caches only its
-child-index path for later validation. It checks the visible parent
-chain and reapplies colors once when the map reopens, even if the
-stored color still matches. No timer reads the roster or sends
-network requests. It does not overwrite an existing color,
-and only clears its own matching colors. Rebuilt handles are
-checked before use; cleanup on a replaced map is deferred until the
-same handle is current again. The experimental adapter is off by
-default. Its commands are `/skynet presence map on`, `off`,
-`status` and `refresh`; the last command redraws the owned colors
-from the local cache, even if their attributes were already set.
+The panel uses the legacy `HUD.pluginlayer` when exposed by VO,
+or an empty native auxiliary HUD box (`layer3_other1` or
+`layer3_other2`). It verifies native parent handles before editing
+only its own labels. No dialog or focus-taking control is created.
+HUD show/hide and reload events update or hide the panel. There
+are no UI timers or additional network requests. Permission and
+identity changes clear its contents using the same roster events
+that other UI plugins receive. Interface teardown leaves native
+widget destruction to VO.
+
+The panel is off by default. Commands are
+`/skynet presence hud on`, `off`, `toggle` and `status`.
+The existing `/skynet presence` still shows the complete list.
 No new server protocol or public Lua API is needed.
 
 ### Alliance sightings
@@ -413,85 +410,32 @@ cannot reserve sighting actions.
 `/skynet sightings probe` lists locally confirmed contacts without
 making a report. It helps test the native APIs in the game.
 
-### HUD and map research
+### Native map research (retired experiment)
 
-The manual command `/skynet test intelligence` inspects possible
-native HUD and navigation-map hooks. Run it from the console once
-while flying, once with the Navigation system map open, and once
-with the universe map open. If possible, repeat while docked.
+Live tests on January 1–2, 2027 confirmed the ship navigation map
+at `PDAShipNavigationTab[1][1][1][1]` (type `navmap`). The ship,
+station (`StationPDAShipNavigationTab`) and capship
+(`CapShipPDAShipNavigationTab`) roots were exposed as userdata.
 
-The detailed output uses SkyNet's normal visible text messages.
-Look for the lines between "Intelligence probe started" and
-"Intelligence probe complete." The probe checks types and nearby
-widget structure. It does not change the map, create
-widgets, read note text, read chat text, or send server requests.
-It does not require a Skynet login. Possible hooks from the API
-docs are research leads until verified in the game.
-
-The live flight probe on January 1, 2027 confirmed the native
-map at `PDAShipNavigationTab[1][1][1][1]`, with widget type
-`navmap`; its parents were zbox, hbox, frame and hbox.
-`SystemNotes` was a table with no entries, so its behavior
-remains unverified.
-
-Use `/skynet test navmap` while viewing the system map and
-again while viewing the universe map. It prints a shorter
-survey of the confirmed widget: visibility, available attribute
-names, and selected types or safe map-mode values. It verifies
-the parent chain before inspecting the map. It does not change
-attributes or invoke map callbacks, and it does not save
-diagnostic data to the configuration file.
-
-The system and universe map probes both exposed
-`CURRENTID`, `CLICKEDID`, `NAVMAP_DATA` and native mouse
-callbacks. The probe now reads the two ID attributes and
-the apparent color attributes for the current game sector
-and clicked item. A historical [VO community example](https://www.vendetta-online.com/x/msgboard/16/26791)
-used `COLOR<sector ID>` to set individual sector colors.
-The live read-only probe found that CURRENTID matched the
-game sector. CLICKEDID returned 5662 (Latos N-2) even
-while the later screenshot showed Dau, so it cannot be
-trusted to name a visible sector. Both indexed color
-attributes returned nil.
+`CURRENTID` agreed with the actual sector but `CLICKEDID` could
+be stale when viewing another system. Setting a
+`COLOR<sector ID>` widget attribute painted a temporary sector
+color and setting it to nil cleared it in the direct flight
+test. Attribute readback alone did not establish that the color
+was drawn. The flight and docked PDAs had separate map widgets.
 
 VO's [August 2019 release notes](https://www.vendetta-online.com/newsletter/08.2019/newsletter.08.2019.html)
-describe native sector note colors. The shared table may offer a
-cleaner way to display data, but its current structure and redraw
-behavior are not yet known. Use `/skynet test navmap notes 4765`
-before and after manually setting a native color on Dau M-10.
-The probe reads the matching system and sector records, reporting
-types, field names and recognized color values rather than note
-text. It does not load, save or change notes.
+describe sector note colors. A live native note at Dau M-10
+confirmed `SystemNotes[19][4765]` was note text and
+`SystemNotes[19].colors[4765]` held the numeric color 127.
+The widget's `COLOR4765` was nil. The subsequent temporary
+shared-color experiment did not establish reliable rendering or
+persistence behavior. We did not verify a shared redraw API.
 
-The live test confirmed that native note colors use
-`SystemNotes[system_id].colors[sector_id]`, with an observed
-numeric color value of 127. The current widget's COLOR attribute
-was nil despite the shared value. To test whether a shared color
-alone is enough to draw a sector, use
-`/skynet test navmap sharedcolor 4766 4765` if M-10 has the native
-test color and N-10 is completely blank. The command copies the
-existing numeric color in memory, without adding note text,
-writing widget attributes or calling the notes save API. A timer
-clears only the newly inserted value after 30 seconds; use
-`/skynet test navmap sharedclear` to clear it sooner. The test
-also attempts cleanup on game logout and interface unload. Do
-not edit or save notes while testing, and clear before logging
-out. Whether VO itself automatically saves or redraws the
-shared table is not yet verified.
-
-Select an uncolored sector on the system map and run
-`/skynet test navmap color <sector-id>`. For example,
-`/skynet test navmap color 4765` tries one temporary magenta
-color on Dau M-10 while viewing the Dau system map. Omitting
-the ID uses CLICKEDID, which may not be visible. A timer
-attempts to restore
-its initial nil state after 30 seconds. Use
-`/skynet test navmap clear` to clear it sooner. The test refuses
-to overwrite any readable existing color, does not save
-anything, and never invokes map callbacks or accesses
-opaque NAVMAP_DATA. Visual changes and restoration still
-need a live test. If the color does not clear, reload the
-interface.
+The experimental map adapters and commands were removed in
+favor of a passive HUD panel. The old implementation is preserved
+in Git history. The running client does not modify the
+navigation map or native notes.
 
 ### Alliance standings and warranties
 
