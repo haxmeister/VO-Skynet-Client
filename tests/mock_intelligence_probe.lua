@@ -185,9 +185,9 @@ env.Timer = function()
     test_timers[#test_timers+1] = timer
     return timer
 end
-local function color_command(action)
+local function color_command(action, sector_id)
     messages = {}
-    commands.skynet("skynet", {"test", "navmap", action})
+    commands.skynet("skynet", {"test", "navmap", action, sector_id})
     return table.concat(messages, "\n")
 end
 assert(color_command("color"):find("readback confirmed", 1, true))
@@ -239,6 +239,15 @@ actual_color = nil
 map_fields.CLICKEDID = 19
 assert(color_command("color"):find("Select a sector", 1, true))
 assert(#paints == 6)
+-- An explicit sector ID must override the stale map-click ID.
+assert(color_command("color", "4713"):find("COLOR4713 (explicit ID)", 1, true))
+assert(actual_color == "255 0 255" and #paints == 7)
+assert(color_command("clear"):find("Test color cleared", 1, true))
+assert(actual_color == nil and #paints == 8)
+assert(color_command("color", "8449"):find("Use a sector ID", 1, true))
+assert(color_command("color", "invalid"):find("Use a sector ID", 1, true))
+assert(color_command("clear", "4713"):find("Usage:", 1, true))
+assert(#paints == 8)
 map_fields.CLICKEDID = 4713
 assert(writes == 0 and #sockets == 0)
 -- Incorrect native parent rejects the map before any attribute call.

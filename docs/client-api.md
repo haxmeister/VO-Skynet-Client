@@ -423,12 +423,17 @@ the apparent color attributes for the current game sector
 and clicked item. A historical [VO community example](https://www.vendetta-online.com/x/msgboard/16/26791)
 used `COLOR<sector ID>` to set individual sector colors.
 The live read-only probe found that CURRENTID matched the
-game sector, CLICKEDID matched the selected map item, and
-both indexed color attributes returned nil.
+game sector. CLICKEDID returned 5662 (Latos N-2) even
+while the later screenshot showed Dau, so it cannot be
+trusted to name a visible sector. Both indexed color
+attributes returned nil.
 
 Select an uncolored sector on the system map and run
-`/skynet test navmap color`. This tries one temporary magenta
-color on the clicked item only. A timer attempts to restore
+`/skynet test navmap color <sector-id>`. For example,
+`/skynet test navmap color 4765` tries one temporary magenta
+color on Dau M-10 while viewing the Dau system map. Omitting
+the ID uses CLICKEDID, which may not be visible. A timer
+attempts to restore
 its initial nil state after 30 seconds. Use
 `/skynet test navmap clear` to clear it sooner. The test refuses
 to overwrite any readable existing color, does not save

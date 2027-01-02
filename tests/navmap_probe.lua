@@ -216,7 +216,7 @@ function probe.Clear()
     return true, "Test color cleared: " .. record.key
 end
 
-function probe.Paint(make_timer, notify)
+function probe.Paint(make_timer, notify, explicit_id)
     if active then return nil, "Clear the active test color first" end
     local map, reason = locate()
     if not map then return nil, reason end
@@ -224,12 +224,18 @@ function probe.Paint(make_timer, notify)
     if visibility(map.root) ~= "visible" or visibility(w) ~= "visible" then
         return nil, "Open the system map first"
     end
-    local read, clicked = attribute(w, "CLICKEDID")
-    local sector = read and id(clicked)
-    -- The first 32 items are ambiguous with universe-map system IDs.
-    -- The current supported universe has 33 systems of 256 sectors.
-    if not sector or sector <= 32 or sector > 8448 then
-        return nil, "Select a sector on the system map first (ID over 32)"
+    local sector
+    if explicit_id ~= nil then
+        sector = id(explicit_id)
+        if not sector or sector > 8448 then return nil, "Use a sector ID from 1 to 8448" end
+    else
+        local read, clicked = attribute(w, "CLICKEDID")
+        sector = read and id(clicked)
+        -- CLICKEDID can be stale even when the system map is visible.
+        -- The first 32 items are also ambiguous with universe-map IDs.
+        if not sector or sector <= 32 or sector > 8448 then
+            return nil, "Select a sector on the system map first (ID over 32), or give its ID"
+        end
     end
     local key = "COLOR" .. string.format("%.0f", sector)
     local old_ok, old = attribute(w, key)
@@ -275,6 +281,7 @@ function probe.Paint(make_timer, notify)
     -- The COLOR attribute may be write-only; the screenshot is the
     -- evidence of actual drawing, even if the assignment returned.
     return true, "Temporary magenta test: " .. key
+        .. (explicit_id ~= nil and " (explicit ID)" or " (clicked ID)")
         .. (value == nil and " (readback nil; check map)" or " (readback confirmed)")
         .. "; clears after 30 seconds"
 end

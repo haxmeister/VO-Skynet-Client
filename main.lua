@@ -478,7 +478,7 @@ local function run_intelligence_probe()
     end
 end
 
-local function run_navmap_probe(action)
+local function run_navmap_probe(action, sector_id)
     if not in_game or unloading then report_error("Enter the game first"); return end
     if not navmap_probe_ok or type(navmap_probe) ~= "table" then
         report_error("Navmap probe unavailable"); return
@@ -487,7 +487,7 @@ local function run_navmap_probe(action)
         if ok then report(message) else report_error(message) end
     end
     if action == "color" then
-        local ran, ok, message = pcall(navmap_probe.Paint, function() return Timer() end, color_result)
+        local ran, ok, message = pcall(navmap_probe.Paint, function() return Timer() end, color_result, sector_id)
         if ran then color_result(ok, message) else report_error("Navmap color test failed; reload the interface") end
         return
     elseif action == "clear" then
@@ -911,7 +911,7 @@ local function help()
     report("/skynet test target - Compare the current target's VO character IDs")
     report("/skynet test faction - Check native faction colors and guild tag")
     report("/skynet test intelligence - Inspect native HUD and map anchors")
-    report("/skynet test navmap [color | clear] - Inspect or test one navigation-map color")
+    report("/skynet test navmap [color [sector-id] | clear] - Inspect or test one navigation-map color")
     report("/skynet chat public <message> - Send to Skynet public chat")
     report("/skynet chat alliance <message> - Send to Skynet alliance chat")
     report("/say_public and /say_alliance - Open native flight chat prompts")
@@ -970,10 +970,11 @@ RegisterUserCommand("skynet", function(_, args)
         local test = args[2] and tests[string.lower(args[2])]
         if test == run_navmap_probe and args[3] ~= nil then
             local action = string.lower(args[3])
-            if args[4] or (action ~= "color" and action ~= "clear") then
-                report_error("Usage: /skynet test navmap [color | clear]")
+            if args[5] or (action ~= "color" and action ~= "clear")
+                or (action == "clear" and args[4]) then
+                report_error("Usage: /skynet test navmap [color [sector-id] | clear]")
             else
-                test(action)
+                test(action, args[4])
             end
             return
         end
