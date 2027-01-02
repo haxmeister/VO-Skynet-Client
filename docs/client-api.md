@@ -416,6 +416,16 @@ the parent chain before inspecting the map. It does not change
 attributes or invoke map callbacks, and it does not save
 diagnostic data to the configuration file.
 
+The system and universe map probes both exposed
+`CURRENTID`, `CLICKEDID`, `NAVMAP_DATA` and native mouse
+callbacks. The probe now reads the two ID attributes and
+the apparent color attributes for the current game sector
+and clicked item. A historical [VO community example](https://www.vendetta-online.com/x/msgboard/16/26791)
+used `COLOR<sector ID>` to set individual sector colors.
+We have not tested a color change or restoration on the
+current client. No native callbacks or opaque NAVMAP_DATA
+are invoked or traversed.
+
 ### Alliance standings and warranties
 
 The core loads the complete alliance cache after game login, using the

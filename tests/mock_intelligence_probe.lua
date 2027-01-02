@@ -118,6 +118,9 @@ assert(#lines < 100 and writes == 0 and #sockets == 0)
 local native_map = widget("navmap", "Private note")
 attrs[native_map].mapmode, attrs[native_map].systemid = "SYSTEM", "5"
 attrs[native_map].selectedsector = "123"
+attrs[native_map].CURRENTID, attrs[native_map].CLICKEDID = "4712", 4713
+attrs[native_map].COLOR4712, attrs[native_map].COLOR4713 = "155 220 15", nil
+env.GetCurrentSectorid = function() return 4712 end
 attrs[native_map].value = "Private value"
 local nav_root = widget("hbox", nil, widget("frame", nil,
     widget("hbox", nil, widget("zbox", nil, native_map))))
@@ -137,6 +140,10 @@ assert(output:find("Attributes: MAPMODE, NOTE, SELECTEDSECTOR, VISIBLE", 1, true
 assert(output:find("mapmode=SYSTEM", 1, true))
 assert(output:find("selectedsector=123", 1, true))
 assert(output:find("value=string", 1, true))
+assert(output:find("CURRENTID=4712; CLICKEDID=4713", 1, true))
+assert(output:find("Game sector ID=4712", 1, true))
+assert(output:find("COLOR4712 (game sector): 155 220 15", 1, true))
+assert(output:find("COLOR4713 (clicked item): nil", 1, true))
 assert(output:find("Navmap probe complete", 1, true))
 assert(not output:find("Private", 1, true) and not output:find("FALSEKEY", 1, true))
 assert(attribute_calls == 1 and writes == 0 and #sockets == 0)

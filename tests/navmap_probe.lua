@@ -81,6 +81,59 @@ return function(emit)
     end
     if #names == 0 then line("No attribute names returned") end
 
+    -- Both live maps exposed CURRENTID and CLICKEDID. They may be
+    -- numeric strings and their meaning can differ by map view. Do
+    -- not read NAVMAP_DATA: its representation and ownership are unknown.
+    local function attribute(name)
+        local ok, value = pcall(function() return w[name] end)
+        if ok and value ~= nil then return true, value end
+        local lower_ok, lower_value = pcall(function() return w[string.lower(name)] end)
+        if lower_ok and lower_value ~= nil then return true, lower_value end
+        return ok or lower_ok, nil
+    end
+    local function id(value)
+        if type(value) == "string" and #value <= 10 and value:match("^%d+$") then
+            value = tonumber(value)
+        end
+        if type(value) == "number" and value >= 1 and value <= 2147483647
+            and value == math.floor(value) then return value end
+    end
+    local function display_id(ok, value)
+        if not ok then return "unavailable" end
+        if value == nil then return "nil" end
+        if type(value) == "number" and value == math.floor(value) and math.abs(value) <= 2147483647 then
+            return tostring(value)
+        end
+        if type(value) == "string" and #value <= 11 and value:match("^%-?%d+$") then return value end
+        return type(value)
+    end
+    local current_ok, current = attribute("CURRENTID")
+    local clicked_ok, clicked = attribute("CLICKEDID")
+    line("CURRENTID=" .. display_id(current_ok, current)
+        .. "; CLICKEDID=" .. display_id(clicked_ok, clicked))
+    local sector_ok, current_sector = pcall(function() return GetCurrentSectorid() end)
+    line("Game sector ID=" .. display_id(sector_ok, current_sector))
+    local colors = {}
+    local function color(label, value)
+        local number = id(value)
+        if not number then return end
+        local key = "COLOR" .. string.format("%.0f", number)
+        if colors[key] then return end
+        colors[key] = true
+        local ok, stored = attribute(key)
+        local display
+        if not ok then display = "unavailable"
+        elseif type(stored) == "string" and #stored <= 32
+            and stored:match("^%d+%s+%d+%s+%d+$") then display = stored
+        else display = type(stored) end
+        line(key .. " (" .. label .. "): " .. display)
+    end
+    -- The historical VO navmap supported COLOR<sector ID>. Query
+    -- one actual sector and, when different, the clicked map item.
+    -- A nil result can mean the map has no explicit color override.
+    if sector_ok then color("game sector", current_sector) end
+    if clicked_ok then color("clicked item", clicked) end
+
     -- These are research leads, not claimed map APIs. Display only
     -- numeric and recognized enum values; do not call any methods.
     local enums = {YES=true, NO=true, ON=true, OFF=true,
