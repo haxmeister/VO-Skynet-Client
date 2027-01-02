@@ -402,6 +402,23 @@ widgets, read note text, read chat text, or send server requests.
 It does not require a Skynet login. Possible hooks from the API
 docs are research leads until verified in the game.
 
+If the game log does not include the output, add a view name
+to save the capture using VO's own configuration store:
+
+- `/skynet test intelligence flight`
+- `/skynet test intelligence system`
+- `/skynet test intelligence universe`
+- `/skynet test intelligence station`
+
+Each named capture overwrites that view's diagnostic snapshot in
+the `skynet_intelligence_probe` section. A success message means
+the values were read back from VO. The view name is a label you
+choose; it does not switch the game's map. Each view has a count
+and numbered chunks. On Linux, close VO to save its configuration,
+then extract only the keys beginning with `skynet_intel_` from
+the game's `config.ini`. Do not share the entire file because it
+may contain saved credentials.
+
 ### Alliance standings and warranties
 
 The core loads the complete alliance cache after game login, using the

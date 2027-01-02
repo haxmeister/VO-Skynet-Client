@@ -4,6 +4,19 @@ local sockets_api, sockets = dofile("tests/mock_tcp_socket.lua")()
 local handles, attrs, logs, messages, commands = {}, {}, {}, {}, {}
 local in_game, handlers = false, {}
 local native_reads, writes, timers = 0, 0, 0
+local saved, config_writes, fail_key = {}, 0, nil
+local capture_section = "skynet_intelligence_probe"
+local function read_ini(section, key, default)
+    if section == capture_section then return saved[key] or default end
+    return default
+end
+local function write_ini(section, key, value)
+    assert(section == capture_section and key:match("^skynet_intel_"))
+    assert(#key + 1 + #value <= 767)
+    config_writes = config_writes + 1
+    if key == fail_key then return end -- silent failure: must fail readback
+    saved[key] = value
+end
 local function widget(class, title, ...)
     local fields = {...}
     fields.class, fields.title, fields.visible = class, title, "YES"
@@ -26,7 +39,7 @@ local run, globals = restricted({
     TCPSocket = sockets_api,
     print = function(s) messages[#messages+1] = s end,
     log_print = function(s) logs[#logs+1] = s end,
-    gkini = {ReadString = function(_, _, default) return default end},
+    gkini = {ReadString = read_ini, WriteString = write_ini},
     gkmisc = {GetGameTime = function() return 1000 end},
     IsConnected = function() return in_game end,
     GetCharacterID = function() return 123 end,
@@ -97,7 +110,49 @@ messages = {}
 probe()
 assert(messages[#messages]:find("Intelligence probe complete", 1, true))
 assert(table.concat(messages, "\n"):find("nav.1 canvas visible", 1, true))
+assert(writes == 0 and #sockets == 0 and config_writes == 0)
+
+-- Named capture is explicit and isolated; normal commands do not save.
+command("skynet", {"test", "intelligence", "invalid"})
+assert(config_writes == 0)
+command("skynet", {"test", "intelligence", "system", "extra"})
+assert(config_writes == 0)
+messages = {}
+command("skynet", {"test", "intelligence", "system"})
+local count = assert(tonumber(saved.skynet_intel_system_count))
+assert(count > 0 and count <= 32)
+local saved_text = {}
+for i = 1, count do
+    saved_text[#saved_text+1] = assert(saved[string.format("skynet_intel_system_%02d", i)])
+end
+saved_text = table.concat(saved_text, " | ")
+assert(saved_text:find("nav.1 canvas visible", 1, true))
+assert(not saved_text:find("Private", 1, true))
+assert(table.concat(messages, "\n"):find("Intelligence capture saved: system", 1, true))
+assert(not table.concat(messages, "\n"):find("nav.1 canvas visible", 1, true))
+assert(timers == timer_count and writes == 0 and #sockets == 0)
+-- Verify multiple named views, multi-chunk splitting, replacement and
+-- silent write failure without relying on game UI details.
+local capture = run("tests/intelligence_capture.lua")
+local big_lines = {}
+for i = 1, 10 do big_lines[i] = "Intelligence probe: " .. string.rep("x", 400) .. tostring(i) end
+assert(capture("flight", big_lines, read_ini, write_ini) == 10)
+assert(saved.skynet_intel_flight_count == "10")
+assert(saved.skynet_intel_system_count == tostring(count))
+assert(capture("flight", {"Intelligence probe: shorter"}, read_ini, write_ini) == 1)
+assert(saved.skynet_intel_flight_01 == "shorter" and saved.skynet_intel_flight_02 == "")
+assert(saved.skynet_intel_flight_count == "1")
+fail_key = "skynet_intel_universe_01"
+local result, reason = capture("universe", {"Intelligence probe: new"}, read_ini, write_ini)
+assert(not result and reason:find("verify capture chunk", 1, true))
+assert(saved.skynet_intel_universe_count == "0")
+fail_key = "skynet_intel_universe_01"
+messages = {}
+command("skynet", {"test", "intelligence", "universe"})
+assert(table.concat(messages, "\n"):find("Intelligence capture failed:", 1, true))
+assert(table.concat(messages, "\n"):find("nav.1 canvas visible", 1, true))
 assert(writes == 0 and #sockets == 0)
+fail_key = nil
 -- If the historical navigation name is absent, locate from the PDA chat.
 env.PDAShipNavigationTab, env.PDAShipTab = nil, nil
 lines = {}
