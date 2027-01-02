@@ -402,15 +402,19 @@ The server independently checks `sighting_report` and
 and `alliance_id`, and boolean `can_report` and `can_receive`.
 States are `not_logged_in`, `unsupported`, `loading`, `paused`,
 `ready` and `error`. The `sightings` field is a Lua array of up to
-256 recent reports, newest first. Each includes `name`,
+256 recent sightings, ordered by new encounters or sector changes.
+Renewing the same location keeps its row in place. Each includes `name`,
 optional `vo_character_id`, `sector`, `sector_name`, `reported_at`
-(server Unix seconds), `age_seconds` (local seconds since receipt),
+(server Unix seconds), `encounter_at` (first report time in the
+current sector), `age_seconds` (local seconds since receipt),
 optional `faction_id`, `guild_tag`, `sector_faction_id`, and a copied
 `observer` table with Skynet ID, name and optional appearance fields.
 Reports with a VO ID replace older reports for that ID, even when
 a different member reports the contact. Legacy reports are keyed by
 name. A report expires 30 seconds after receipt; no history is saved
-or replayed. Equal server timestamps are ordered by receipt.
+or replayed. Equal encounter timestamps are ordered by first receipt.
+A renewal retains known faction and guild fields if the new report
+omits them. Sector faction is retained only for the same sector.
 
 Listen for `SKYNET_CLIENT_SIGHTINGS` on a report or
 `SKYNET_CLIENT_SIGHTING_ACCESS` on access changes. Call
@@ -424,9 +428,12 @@ cannot reserve sighting actions.
 `/skynet sightings probe` lists locally confirmed contacts without
 making a report. It helps test the native APIs in the game.
 `/skynet sightings hud on`, `off`, `toggle` and `status` control a
-passive HUD panel independent of alliance presence. When visible
-with active rows, a one-second local timer updates age and expiry.
-It never creates dialogs, takes focus, or polls the server.
+passive HUD panel independent of alliance presence. Both panels
+share a centered native row between the radars. When visible with
+active rows, a one-second local timer updates age and expiry.
+Known native colors and authorized live sector data can fill in
+missing sighting colors. It never creates dialogs, takes focus, or
+polls the server.
 
 ### Native map research (retired experiment)
 

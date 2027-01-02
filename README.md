@@ -341,9 +341,14 @@ including the sector, report age and observer. Use
 `/skynet sightings probe` to check which local contacts VO exposes.
 Run `/skynet sightings hud on` to show up to six recent players on
 the flight HUD, newest first, with their guild tags, faction colors,
-sector, age, and known ally or KOS status. The panel updates its age
-and removes expired rows on its own. It starts off and can be turned
-off independently of the alliance presence HUD.
+sector, age, and known ally or KOS status. Renewals update the age
+without moving the row. Newly seen players or players spotted in a
+different sector move to the top. Known colors stay visible when a
+renewal has missing appearance data.
+
+The panel removes expired rows on its own. Both HUD panels sit side
+by side between the radars when enabled. Either panel can be turned
+off on its own; the remaining panel stays centered.
 
 ### Alliance standings and warranties
 

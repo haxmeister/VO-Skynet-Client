@@ -127,13 +127,22 @@ return function(null, clock, copy_appearance, initial_state)
         end
         if not old and count >= max_rows then rows[oldest_key] = nil end
         received_sequence = received_sequence + 1
-        rows[key] = copy_appearance(message, {
+        local same_player = old and message.vo_character_id and old.name == message.name
+        local same_sector = old and old.sector == message.sector
+        local fresh = {
             name = message.name, vo_character_id = message.vo_character_id,
             sector = message.sector, sector_name = message.sector_name, reported_at = message.reported_at,
-            received = now, received_sequence = received_sequence,
-            sector_faction_id = integer(message.sector_faction_id, 1, 2147483647) and message.sector_faction_id or nil,
+            received = now,
+            encounter_at = same_sector and old.encounter_at or message.reported_at,
+            encounter_sequence = same_sector and old.encounter_sequence or received_sequence,
+            sector_faction_id = integer(message.sector_faction_id, 1, 2147483647) and message.sector_faction_id
+                or same_sector and old.sector_faction_id or nil,
             observer = copy_appearance(message.observer, {id = message.observer.id, name = message.observer.name}),
-        })
+        }
+        -- An incomplete confirmation must not erase known appearance.
+        -- An explicitly empty guild tag still clears the old tag.
+        if same_player then copy_appearance(old, fresh) end
+        rows[key] = copy_appearance(message, fresh)
         return true
     end
 
@@ -153,10 +162,10 @@ return function(null, clock, copy_appearance, initial_state)
             data.sightings[#data.sightings + 1] = fresh
         end
         table.sort(data.sightings, function(a,b)
-            return a.reported_at > b.reported_at
-                or (a.reported_at == b.reported_at and a.received_sequence > b.received_sequence)
+            return a.encounter_at > b.encounter_at
+                or (a.encounter_at == b.encounter_at and a.encounter_sequence > b.encounter_sequence)
         end)
-        for _, row in ipairs(data.sightings) do row.received_sequence = nil end
+        for _, row in ipairs(data.sightings) do row.encounter_sequence = nil end
         return data
     end
     return cache

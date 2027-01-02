@@ -13,7 +13,8 @@ local in_game, reads=true,0
 local cache={state="not_logged_in"}
 local hud,anchor=ui.hud()
 env.HUD=hud
-local adapter=run("Skynet/native_presence_hud.lua")({
+local new_panel=run("Skynet/native_presence_hud.lua")
+local adapter=new_panel({
     GetPresence=function() reads=reads+1; return cache end
 },function() return in_game end, output.character_label, function(row)
     local info=appearance.GetFaction(row.faction_id) or {}
@@ -39,7 +40,8 @@ assert(text(true):find("Munny - Dau M-10",1,true) and text(true):find("SilverAce
 assert(not text(true):find("Self",1,true))
 -- The passive panel uses only two native labels: its body contains
 -- exactly the visible lines, so there are no blank row widgets.
-local box=ui.fields[ui.fields[ui.fields[ui.fields[anchor][1]][2]][2]][1]
+local holder=ui.fields[ui.fields[ui.fields[anchor][1]][2]][2]
+local box=ui.fields[ui.fields[holder][1]][1]
 local labels=ui.fields[box]
 assert(#labels==2 and plain(ui.fields[labels[2]].title)=="Munny - Dau M-10\nSilverAce - Unknown sector")
 assert(adapter.Status():find("HUD.pluginlayer",1,true))
@@ -83,19 +85,29 @@ ready(many)
 adapter.StateChanged()
 assert(text(true):find("+ 3 more",1,true) and not text(false):find("Pilot8",1,true))
 -- Both independently controlled displays may coexist on the same layer.
-local spots=run("Skynet/native_sightings_hud.lua")(run("Skynet/native_presence_hud.lua"), {
+local spots=run("Skynet/native_sightings_hud.lua")(new_panel, {
     GetSightings=function() return {state="ready",can_receive=true,sightings={
-        {name="Visitor",sector_name="Dau L-10",age_seconds=10,vo_character_id=2},
+        {name="Visitor",sector=4765,sector_name="Dau L-10",age_seconds=10,vo_character_id=2},
     }} end,
     GetStanding=function() return {standing="kos"} end,
+    GetPresence=function() return {state="ready",characters={{sector=4765,sector_faction_id=3}}} end,
 }, function() return in_game end, output.character_label,
     function() return {} end, appearance.GetFaction,
     function() return {SetTimeout=function() end,Kill=function() end} end)
-assert(spots.Enable() and #ui.fields[anchor]==2)
+assert(spots.Enable() and #ui.fields[anchor]==1 and #ui.fields[holder]==2)
 assert(text(true):find("SKYNET | ALLIANCE",1,true) and text(true):find("SKYNET | SIGHTINGS",1,true))
 assert(text(true):find("Visitor - Dau L-10 (10s) KOS",1,true))
-assert(spots.Disable() and #ui.fields[anchor]==1 and not text(true):find("Visitor",1,true))
-assert(adapter.Toggle() and text(false)=="" and not ui.fields[anchor][1])
+assert(raw(true):find(" - \12700C864Dau L-10",1,true))
+assert(spots.Disable() and #ui.fields[anchor]==1 and #ui.fields[holder]==1 and not text(true):find("Visitor",1,true))
+assert(spots.Enable() and #ui.fields[holder]==2)
+assert(adapter.Disable() and #ui.fields[holder]==1 and text(true):find("Visitor",1,true))
+assert(not text(true):find("SKYNET | ALLIANCE",1,true))
+assert(spots.Disable() and not ui.fields[anchor][1])
+-- Enable in the opposite order; the same host is still used.
+assert(spots.Enable() and #ui.fields[anchor]==1)
+assert(adapter.Enable() and #ui.fields[anchor]==1)
+assert(text(true):find("SKYNET | ALLIANCE",1,true) and text(true):find("SKYNET | SIGHTINGS",1,true))
+assert(adapter.Disable() and spots.Disable() and not ui.fields[anchor][1])
 -- Current HUD can change to a modern empty auxiliary box. Do not use
 -- a busy box, a dialog, a navmap, or an old HUD's native controls.
 local modern, aux=ui.hud("layer3_other2")

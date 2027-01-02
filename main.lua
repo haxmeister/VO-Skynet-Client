@@ -253,6 +253,7 @@ local function emit(name, data)
     end
     if sightings_hud and (name == "SKYNET_CLIENT_SIGHTINGS"
         or name == "SKYNET_CLIENT_SIGHTING_ACCESS" or name == "SKYNET_CLIENT_STANDINGS"
+        or name == "SKYNET_CLIENT_PRESENCE"
         or name == "SKYNET_CLIENT_ACCOUNT"
         or (name == "SKYNET_CLIENT_STATE" and data.state == "disconnected")) then
         local updated = pcall(sightings_hud.StateChanged)
@@ -334,7 +335,7 @@ refresh_presence = function(event_sector, changing)
     if sector and not changing then
         -- SECTOR_CHANGED may precede the new sector's alignment data.
         -- Read the current alignment at login or SECTOR_LOADED instead.
-        local read, faction = pcall(function() return GetSectorAlignment() end)
+        local read, faction = pcall(function() return tonumber((GetSectorAlignment())) end)
         if read and valid_sector(faction) then alignment = faction end
     end
     local sent, err = session.UpdatePresence(sector, alignment)
@@ -876,8 +877,8 @@ local function sightings_command(args)
     if not data.can_receive then return end
     report("Recent sightings (" .. #data.sightings .. ", last reported locations):")
     for _, row in ipairs(data.sightings) do
-        report(row.name .. " - " .. row.sector_name .. " (" .. row.age_seconds
-            .. "s ago, seen by " .. row.observer.name .. ")")
+        report_remote_character("", row.name, appearance.CopyFields(row, {}), " - " .. row.sector_name
+            .. " (" .. row.age_seconds .. "s ago, seen by " .. row.observer.name .. ")")
     end
 end
 
@@ -1030,9 +1031,28 @@ if session then
     if presence_ok then presence_hud = presence_result
     else report_error("Native presence HUD unavailable") end
     local sight_hud_ok, sight_hud_result = pcall(function()
+        local function spot_appearance(row)
+            local info = appearance.CopyFields(row, {})
+            if row.vo_character_id and (not info.faction_id or info.guild_tag == nil) then
+                local ok, name = pcall(function() return GetPlayerName(row.vo_character_id) end)
+                if ok and name == row.name then
+                    local local_info = appearance.GetCharacter(row.vo_character_id) or {}
+                    if not info.faction_id then info.faction_id = local_info.faction_id end
+                    if info.guild_tag == nil then info.guild_tag = local_info.guild_tag end
+                end
+            end
+            return remote_appearance(info)
+        end
+        local function local_sector_faction(sector)
+            local ok, faction = pcall(function()
+                if GetCurrentSectorid() == sector then return tonumber((GetSectorAlignment())) end
+            end)
+            if ok and valid_sector(faction) then return faction end
+        end
         return dofile("Skynet/native_sightings_hud.lua")(panel_factory, session,
             function() return in_game and not unloading end,
-            output.character_label, remote_appearance, appearance.GetFaction, function() return Timer() end)
+            output.character_label, spot_appearance, appearance.GetFaction, function() return Timer() end,
+            local_sector_faction)
     end)
     if sight_hud_ok then sightings_hud = sight_hud_result
     else report_error("Native sightings HUD unavailable") end
@@ -1048,7 +1068,8 @@ if session then
             if account.state == "logged_in" and account.character.vo_character_id ~= id then return end
             return sector, id
         end, function(fn) ForEachPlayer(fn) end,
-        function(id) return GetPlayerName(id) end, function(name) return GetCharacterIDByName(name) end, appearance.GetCharacter)
+        function(id) return GetPlayerName(id) end, function(name) return GetCharacterIDByName(name) end,
+        appearance.GetCharacter, function() return tonumber((GetSectorAlignment())) end)
 
     local lifecycle = {}
     function lifecycle:UNLOAD_INTERFACE()

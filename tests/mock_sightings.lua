@@ -276,7 +276,7 @@ access(1, 1)
 next_message("standing.list")
 reply('{"action":"standing.list_result","ok":0}')
 assert(not api.Request({action="sighting.report_batch"}, "sighting.report_batch_result"))
-env.GetPlayerFaction = function(id) return id == 321 and 1 or 3 end
+env.GetPlayerFaction = function(id) return id == 321 and "1" or "3" end
 env.GetGuildTag = function(id) return id == 321 and "TAG" or "" end
 env.FactionColor_RGB = {[1]="255 0 0", [3]="0 200 100"}
 env.rgbtohex = function(rgb)
@@ -288,7 +288,14 @@ local function batch_report(count, where)
     return msg.players
 end
 local function batch_ack() reply('{"action":"sighting.report_batch_result","ok":1}') end
+-- Alignment is first available on a periodic observation, even if
+-- login/sector-load did not provide it.
+env.GetSectorAlignment = function() return "3" end
 fire_scan()
+local location = next_message("presence.update")
+assert(location.sector == 5597 and location.sector_faction_id == 3)
+quiet()
+ack(5597)
 local players = batch_report(2, 5597)
 assert(players[1].vo_character_id == 321 and players[1].guild_tag == "TAG" and players[1].faction_id == 1)
 assert(players[2].vo_character_id == 500 and players[2].faction_id == 3)
@@ -323,9 +330,10 @@ env.HUD, env.iup = hud, ui.api
 env.ProcessEvent("HUD_SHOW")
 cmd("sightings", "hud", "on")
 assert(saw("Sightings HUD: on") and ui.titles(anchor,true):find("No recent sightings",1,true))
-local function received(id, stamp, label, observer, extra)
+local function received(id, stamp, label, observer, extra, sector_id)
     reply('{"action":"sighting.reported","alliance_id":5,"vo_character_id":' .. id
-        .. ',"name":"' .. label .. '","sector":5597,"sector_name":"Odia M-14","reported_at":' .. stamp
+        .. ',"name":"' .. label .. '","sector":' .. (sector_id or 5597)
+        .. ',"sector_name":"' .. (sector_id and "Odia A-1" or "Odia M-14") .. '","reported_at":' .. stamp
         .. ',"observer":{"id":' .. observer .. ',"name":"Scout"}' .. (extra or "") .. '}')
 end
 received(321, 300, "Visitor", 10, ',"guild_tag":"TAG","faction_id":1,"sector_faction_id":3')
@@ -335,10 +343,21 @@ local body = ui.titles(anchor,true)
 assert(body:find("New Pilot",1,true) < body:find("[TAG] Visitor",1,true))
 assert(body:find("\127FF0000[TAG] Visitor\127B9F0F0 - \12700C864Odia M-14",1,true))
 now = now + 1000
-received(321, 302, "Visitor", 12, ',"guild_tag":"TAG","faction_id":1,"sector_faction_id":3')
-assert(#api.GetSightings().sightings == 2 and api.GetSightings().sightings[1].vo_character_id == 321)
+-- A lease renewal keeps the original list position and prior colors,
+-- even when a different observer sends no appearance data.
+received(321, 302, "Visitor", 12)
+assert(#api.GetSightings().sightings == 2 and api.GetSightings().sightings[1].vo_character_id == 500)
+body = ui.titles(anchor,true)
+assert(body:find("New Pilot",1,true) < body:find("[TAG] Visitor",1,true))
+assert(body:find("\127FF0000[TAG] Visitor\127B9F0F0 - \12700C864Odia M-14",1,true))
+assert(body:find("\12700C864New Pilot\127B9F0F0 - \12700C864Odia M-14",1,true)) -- verified local fallbacks
+-- A real change of sector is a new sighting and moves to the top.
+received(321, 303, "Visitor", 12, nil, 5505)
+assert(api.GetSightings().sightings[1].vo_character_id == 321)
 body = ui.titles(anchor,true)
 assert(body:find("[TAG] Visitor",1,true) < body:find("New Pilot",1,true))
+assert(body:find(" - \127B9F0F0Odia A-1",1,true)) -- do not carry a different sector's faction
+
 received(321, 299, "Stale", 13)
 assert(not ui.titles(anchor,true):find("Stale",1,true))
 -- No inbound reports needed for expiry or age updates.

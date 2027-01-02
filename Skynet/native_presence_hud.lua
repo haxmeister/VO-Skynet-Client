@@ -1,6 +1,9 @@
 -- A passive, optional flight HUD panel. Never create/show a dialog:
 -- VO's HUD must retain keyboard and mouse focus. No RPCs. Only the
 -- optional sighting panel needs a timer to age its active leases.
+-- One shared native host keeps both frames centered as a single row.
+-- The factory is loaded once per interface and used by both adapters.
+local hosts = {}
 return function(session, in_game, character_label, remote_appearance, get_faction, options)
     local adapter = {}
     options = options or {}
@@ -36,6 +39,21 @@ return function(session, in_game, character_label, remote_appearance, get_factio
             if r.hud == hud and r.anchor == anchor then return r end
         end
     end
+    local function host_owned(host)
+        if not host or not host.group or parent(host.api, host.group) ~= host.anchor then return false end
+        local w = host.holder
+        for _ = 1, 4 do
+            if w == host.group then return true end
+            w = parent(host.api, w)
+            if not w then return false end
+        end
+        return false
+    end
+    local function find_host(hud, anchor)
+        for _, host in ipairs(hosts) do
+            if host.hud == hud and host.anchor == anchor and host_owned(host) then return host end
+        end
+    end
     local function locate()
         if not in_game() then return end
         local hud = get(function() return HUD end)
@@ -61,14 +79,14 @@ return function(session, in_game, character_label, remote_appearance, get_factio
             local anchor = get(function() return hud[name] end)
             local class = kind(api, anchor)
             if (class == "vbox" or class == "hbox")
-                and (find(hud, anchor) or get(function() return anchor[1] end) == nil) then
+                and (find(hud, anchor) or find_host(hud, anchor) or get(function() return anchor[1] end) == nil) then
                 return {api=api, hud=hud, anchor=anchor, name=name}
             end
         end
     end
     local function owned(current, r)
         if not current or not r or current.hud ~= r.hud or current.anchor ~= r.anchor
-            or not r.group or parent(r.api, r.group) ~= r.anchor then return false end
+            or not r.group or not host_owned(r.host) or parent(r.api, r.group) ~= r.host.holder then return false end
         for _, w in ipairs(r.labels) do
             if kind(r.api, w) ~= "label" or parent(r.api, w) ~= r.content then return false end
         end
@@ -95,7 +113,7 @@ return function(session, in_game, character_label, remote_appearance, get_factio
             local _, updated = set(w, "title", "")
             changed = changed or updated
         end
-        if changed then call(r.api.Refresh, r.group) end
+        if changed then call(r.api.Refresh, r.host.group) end
     end
     local function hide_current()
         if #records == 0 then return end
@@ -109,6 +127,15 @@ return function(session, in_game, character_label, remote_appearance, get_factio
         if call(r.api.Destroy, r.group) then
             for i, record in ipairs(records) do
                 if record == r then table.remove(records, i); break end
+            end
+            local host = r.host
+            if host_owned(host) and get(function() return host.holder[1] end) == nil
+                and call(r.api.Detach, host.group) and parent(r.api, host.group) == nil then
+                if call(r.api.Destroy, host.group) then
+                    for i, item in ipairs(hosts) do
+                        if item == host then table.remove(hosts, i); break end
+                    end
+                end
             end
             call(r.api.Refresh, r.anchor)
         end
@@ -158,26 +185,42 @@ return function(session, in_game, character_label, remote_appearance, get_factio
             if frame then panel = frame
             elseif parent(api, r.content) ~= nil then discard(); return end
         end
-        if current.overlay then
-            -- Bottom-centre position follows the user's older Skynet2
-            -- overlay. Only passive fill/box/label objects are used.
-            local left, right = make("fill", options.left and {size=options.left} or {}), make("fill", {})
-            local top, bottom = make("fill", {size=options.top or "%76"}), make("fill", {})
-            if not left or not right or not top or not bottom then discard(); return end
-            local row = make("hbox", {left, panel, right, expand="HORIZONTAL"})
-            if not row then discard(); return end
-            r.group = make("vbox", {top, row, bottom, expand="YES", alignment=options.left and "ALEFT" or "ACENTER", visible="NO"})
+        r.group = panel
+        if not set(panel, "visible", "NO") then discard(); return end
+        local host = find_host(current.hud, current.anchor)
+        local new_host = not host
+        if new_host then
+            -- Both panels share a single centered horizontal row. If only
+            -- one is enabled, it stays centered in the original position.
+            local holder_kind = type(get(function() return api.hbox end)) == "function" and "hbox" or "vbox"
+            local holder = make(holder_kind, {panel, gap=8, expand="NO", alignment="ATOP"})
+            if not holder then discard(); return end
+            host = {hud=current.hud, anchor=current.anchor, api=api, holder=holder, group=holder}
+            if current.overlay then
+                local left, right = make("fill", {}), make("fill", {})
+                local top, bottom = make("fill", {size="%76"}), make("fill", {})
+                if not left or not right or not top or not bottom then discard(); return end
+                local row = make("hbox", {left, holder, right, expand="HORIZONTAL", alignment="ATOP"})
+                if not row then discard(); return end
+                host.group = make("vbox", {top, row, bottom, expand="YES", alignment="ACENTER"})
+                if not host.group then discard(); return end
+            end
+            r.host = host
+            if not call(api.Append, r.anchor, host.group) or not owned(current, r) then
+                if owned(current, r) then remove(current, r)
+                elseif parent(api, host.group) == nil then discard() end
+                return
+            end
+            hosts[#hosts+1] = host
         else
-            r.group = panel
+            r.host = host
+            if not call(api.Append, host.holder, panel) or not owned(current, r) then
+                if owned(current, r) then remove(current, r)
+                elseif parent(api, panel) == nil then discard() end
+                return
+            end
         end
-        if not r.group then discard(); return end
-        if not set(r.group, "visible", "NO") then discard(); return end
-        if not call(api.Append, r.anchor, r.group) or not owned(current, r) then
-            if owned(current, r) then remove(current, r)
-            elseif parent(api, r.group) == nil then discard() end
-            return
-        end
-        local ok, result = call(api.Map, r.group)
+        local ok, result = call(api.Map, new_host and host.group or panel)
         if not ok or (type(result) == "number" and result ~= 0) or not owned(current, r) then
             remove(current, r)
             return
@@ -248,7 +291,7 @@ return function(session, in_game, character_label, remote_appearance, get_factio
             if not text_ok or not vis_ok then hide(current, r); status = "HUD panel unavailable"; return end
             changed = changed or updated or vis_changed
         end
-        if changed and not call(r.api.Refresh, r.group) then
+        if changed and not call(r.api.Refresh, r.host.group) then
             hide(current, r); status = "HUD refresh failed"; return
         end
         shown_count = count

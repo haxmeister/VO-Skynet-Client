@@ -1,6 +1,6 @@
 -- Ordinary plugin Lua. The entered/left event argument is not trusted as
 -- a character ID. Enumerate after the sector's player list has settled.
-return function(session, make_timer, context, foreach, player_name, lookup, get_appearance)
+return function(session, make_timer, context, foreach, player_name, lookup, get_appearance, get_alignment)
     local observer, timer, delay = {}, nil, nil
     local function cancel()
         local old = timer
@@ -66,7 +66,14 @@ return function(session, make_timer, context, foreach, player_name, lookup, get_
                 if not session.CanReportSightings() then return end
                 session.SuspendSightings()
                 local players, sector = observer.Scan()
-                if players then session.ObserveSightings(sector, players) end
+                if players then
+                    local alignment
+                    if get_alignment then
+                        local ok, value = pcall(get_alignment)
+                        if ok then alignment = value end
+                    end
+                    session.ObserveSightings(sector, players, alignment)
+                end
                 if session.CanReportSightings() and not timer then arm(10000) end
             end)
         end)

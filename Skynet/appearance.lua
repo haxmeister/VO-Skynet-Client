@@ -30,10 +30,10 @@ function appearance.GetCharacter(id)
     -- a fallback; other players always use their confirmed ID.
     local ok, faction
     if self_character then
-        ok, faction = pcall(function() return GetPlayerFaction() end)
+        ok, faction = pcall(function() return tonumber((GetPlayerFaction())) end)
     end
     if not ok or not valid_id(faction) then
-        ok, faction = pcall(function() return GetPlayerFaction(id) end)
+        ok, faction = pcall(function() return tonumber((GetPlayerFaction(id))) end)
     end
     local info = ok and appearance.GetFaction(faction) or {}
 

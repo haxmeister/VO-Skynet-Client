@@ -341,10 +341,16 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
         if session.CanReportSightings() then active.sightings.Suspend() end
     end
 
-    function session.ObserveSightings(sector, players)
+    function session.ObserveSightings(sector, players, alignment)
         local attempt = active
         if not session.CanReportSightings() or not attempt.presence
             or attempt.presence.desired ~= sector then return end
+        -- The native sector affiliation may only become available after
+        -- loading. Send a presence update before sightings if it changed.
+        if type(alignment) == "number" and alignment >= 1 and alignment <= 2147483647
+            and alignment == math.floor(alignment) and alignment ~= attempt.presence.desired_faction then
+            session.UpdatePresence(sector, alignment)
+        end
         attempt.sightings.Sector(sector)
         attempt.sightings.Observe(sector, players)
         maybe_refresh(attempt)
@@ -843,7 +849,8 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
         for _ in pairs(attempt.pending) do return end
         -- Send only while the observed sector matches the acknowledged own
         -- location. One report at a time; newer observations replace the queue.
-        if attempt.sightings and attempt.presence and attempt.presence.desired == attempt.presence.reported then
+        if attempt.sightings and attempt.presence and attempt.presence.desired == attempt.presence.reported
+            and attempt.presence.desired_faction == attempt.presence.reported_faction then
             local cache = attempt.sightings
             local message = cache.NextReport(attempt.presence.reported, attempt.sighting_batch)
             if message then

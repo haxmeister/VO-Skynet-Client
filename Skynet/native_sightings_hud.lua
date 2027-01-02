@@ -1,12 +1,28 @@
--- Same passive widget builder as alliance presence, with a separate
--- placement and a timer only while active sightings are displayed.
-return function(new_panel, session, in_game, character_label, remote_appearance, get_faction, make_timer)
+-- Same passive widget builder as alliance presence, with a shared
+-- bottom-center placement and a timer only while active sightings are displayed.
+return function(new_panel, session, in_game, character_label, remote_appearance, get_faction, make_timer, local_sector_faction)
     local function rows(snapshot, clean, limit, neutral)
         local lines, count = {}, #snapshot.sightings
+        -- A sighting can come from an older client without sector
+        -- metadata. Use a confirmed live alliance sector if unambiguous.
+        local sector_factions = {}
+        local presence = session.GetPresence and session.GetPresence()
+        if presence and presence.state == "ready" then
+            for _, player in ipairs(presence.characters or {}) do
+                if player.sector and player.sector_faction_id then
+                    local old = sector_factions[player.sector]
+                    if old == nil then sector_factions[player.sector] = player.sector_faction_id
+                    elseif old ~= player.sector_faction_id then sector_factions[player.sector] = false end
+                end
+            end
+        end
         for i = 1, math.min(count, limit) do
             local row = snapshot.sightings[i]
             local label, color = character_label(clean(row.name, 32), remote_appearance(row), neutral)
-            local info = get_faction(row.sector_faction_id)
+            local faction = row.sector_faction_id
+                or (local_sector_faction and local_sector_faction(row.sector))
+                or sector_factions[row.sector]
+            local info = get_faction(faction)
             local sector, sector_color = character_label(clean(row.sector_name, 28), info, neutral)
             local standing = row.vo_character_id and session.GetStanding(row.vo_character_id)
             local suffix = ""
@@ -22,6 +38,6 @@ return function(new_panel, session, in_game, character_label, remote_appearance,
     return new_panel(session, in_game, character_label, remote_appearance, get_faction, {
         kind="sightings", snapshot=session.GetSightings, make_timer=make_timer,
         ready=function(data) return data.can_receive and type(data.sightings) == "table" end,
-        rows=rows, top="%30", left="%12",
+        rows=rows,
     })
 end
