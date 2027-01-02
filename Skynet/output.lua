@@ -14,7 +14,7 @@ return function(sink)
     local function write(color, message)
         sink(prefix .. color .. " " .. clean(message) .. white)
     end
-    local function character_label(name, appearance)
+    local function character_label(name, appearance, fallback)
         local info = type(appearance) == "table" and appearance or {}
         local tag = info.guild_tag
         local label = clean(name)
@@ -24,7 +24,7 @@ return function(sink)
         end
         local hex = info.faction_color
         local color = type(hex) == "string" and string.match(hex, "^%x%x%x%x%x%x$")
-            and "\127" .. string.upper(hex) or white
+            and "\127" .. string.upper(hex) or fallback or white
         return label, color
     end
     local function character(before, name, appearance, after)
@@ -56,6 +56,7 @@ return function(sink)
         info = function(message) write(white, message) end,
         error = function(message) write(red, message) end,
         character = character,
+        character_label = character_label,
         chat = chat,
         chat_prompt = chat_prompt,
     }

@@ -571,6 +571,7 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
                             and (message.ok == 1 or message.ok == true)
                             and message.sector == request.presence_sector then
                             presence.reported = request.presence_sector
+                            presence.reported_faction = request.sector_faction_id
                         end
                     elseif request.remote_character then
                         apply_remote_reply(attempt, request, message)
@@ -585,7 +586,8 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
                     -- never immediately retry a rejected or malformed reply.
                     if request.presence_sector ~= nil and attempt.presence
                         and (attempt.character ~= request.presence_character
-                            or attempt.presence.desired ~= request.presence_sector) then
+                            or attempt.presence.desired ~= request.presence_sector
+                            or attempt.presence.desired_faction ~= request.sector_faction_id) then
                         local sent, err = maybe_presence(attempt)
                         if not sent and active == attempt then
                             notify("PRESENCE_ERROR", {connection_id = attempt.id, reason = err})
@@ -678,6 +680,7 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
             id = request_id, action = message.action, reply = reply_action, timer = timer,
             identity = identity, remote_character = remote_character, standing_token = standing_token,
             presence_character = presence_character, presence_sector = presence_sector,
+            sector_faction_id = presence_sector ~= nil and message.sector_faction_id or nil,
             presence_cache = presence_cache, sighting_cache = sighting_cache,
             vo_character_id = identity == "login" and message.vo_character_id or nil,
         }
@@ -753,17 +756,19 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
     maybe_presence = function(attempt)
         if active ~= attempt or attempt.account_state ~= "logged_in" then return true end
         local presence = attempt.presence
-        if not presence or presence.desired == nil or presence.desired == presence.reported
+        if not presence or presence.desired == nil
+            or (presence.desired == presence.reported and presence.desired_faction == presence.reported_faction)
             or attempt.pending[presence_update_reply] then return true end
         local sector = presence.desired
-        local id, err = request_message({action = presence_update, sector = sector},
+        local id, err = request_message({action = presence_update, sector = sector,
+            sector_faction_id = presence.desired_faction},
             presence_update_reply, nil, nil, nil, attempt.character, sector)
         if not id then return nil, err end
         return true
     end
 
     -- Only the core's VO event handlers call this; UI plugins may read presence.
-    function session.UpdatePresence(sector)
+    function session.UpdatePresence(sector, faction)
         local attempt = active
         if not attempt or attempt.account_state ~= "logged_in" or not attempt.presence then
             return nil, "Log in to Skynet first"
@@ -772,6 +777,8 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
             return nil, "Invalid sector ID"
         end
         attempt.presence.desired = sector or json_null
+        attempt.presence.desired_faction = sector and positive_id(faction)
+            and faction <= 2147483647 and faction or nil
         if attempt.sightings then attempt.sightings.Sector(sector) end
         return maybe_presence(attempt)
     end

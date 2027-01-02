@@ -32,6 +32,9 @@ return function(null, copy_appearance, initial_state)
             if not nonempty(row.sector_name) or not id(row.system_id) or not nonempty(row.system_name) then return end
             result.sector, result.sector_name = row.sector, row.sector_name
             result.system_id, result.system_name = row.system_id, row.system_name
+            if integer(row.sector_faction_id, 1, 2147483647) then
+                result.sector_faction_id = row.sector_faction_id
+            end
         end
         return copy_appearance(row, result)
     end

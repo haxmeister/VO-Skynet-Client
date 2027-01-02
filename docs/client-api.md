@@ -319,7 +319,10 @@ The latter is an ordinary Lua array of copied rows, sorted by name.
 Each row includes `id` (Skynet character ID) and `name`. Known sectors
 add `sector`, `sector_name`, `system_id` and `system_name`.
 `updated_at` is server Unix time, if a location was reported.
-Optional `faction_id` and `guild_tag` are display fields. Lua nil means
+Optional `faction_id` and `guild_tag` describe the character.
+Optional `sector_faction_id` is the sector's faction, reported by the
+game client once its sector has loaded. All three are display fields.
+Lua nil means
 a location or timestamp is unknown. The server's roster is the current
 state, not a location history.
 
@@ -349,7 +352,10 @@ remains owned by the core, not UI plugins.
 The optional adapter reads `GetPresence()` on presence and
 account events. It shows only a ready roster, ignores the local
 Skynet character ID, and includes up to six other characters and
-their sector names. Unknown sectors get an explicit label.
+their sector names. Guild tags and names use the game's character
+faction palette. Sector names use the reported sector faction from
+the same palette. Missing colors use the normal panel text color.
+Unknown sectors get an explicit label.
 A final line shows the number of additional online members.
 
 The panel uses the legacy `HUD.pluginlayer` when exposed by VO,
@@ -365,7 +371,9 @@ widget destruction to VO.
 The panel is off by default. Commands are
 `/skynet presence hud on`, `off`, `toggle` and `status`.
 The existing `/skynet presence` still shows the complete list.
-No new server protocol or public Lua API is needed.
+Sector colors require a server and reporting client that support the
+optional `sector_faction_id` field. Older clients and servers still work;
+missing sector faction information uses the normal panel color.
 
 ### Alliance sightings
 

@@ -1,6 +1,6 @@
 -- A passive, optional flight HUD panel. Never create/show a dialog:
 -- VO's HUD must retain keyboard and mouse focus. No timers or RPCs.
-return function(session, in_game)
+return function(session, in_game, character_label, remote_appearance, get_faction)
     local adapter = {}
     local wanted, hud_shown = false, true
     local status, shown_count = "off", 0
@@ -189,14 +189,19 @@ return function(session, in_game)
         if #value > max then value = value:sub(1, max-3) .. "..." end
         return value
     end
+    local neutral = "\127B9F0F0"
     local function rows(snapshot)
         local lines, count = {}, 0
         for _, row in ipairs(snapshot.characters) do
             if row.id ~= snapshot.character_id then
                 count = count+1
                 if count <= limit then
-                    lines[count] = clean(row.name, 32) .. " - "
-                        .. (row.sector and clean(row.sector_name, 28) or "Unknown sector")
+                    local label, color = character_label(clean(row.name, 32), remote_appearance(row), neutral)
+                    local sector = row.sector and clean(row.sector_name, 28) or "Unknown sector"
+                    local info = row.sector and get_faction(row.sector_faction_id)
+                    local sector_label, sector_color = character_label(sector, info, neutral)
+                    lines[count] = color .. label .. neutral .. " - "
+                        .. sector_color .. sector_label .. neutral
                 end
             end
         end

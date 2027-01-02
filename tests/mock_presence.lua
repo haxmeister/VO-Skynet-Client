@@ -131,6 +131,27 @@ background()
 change(5597)
 quiet()
 print("Presence login, strict VO getter, no early or duplicate traffic: PASS")
+-- Alignment might not be known until SECTOR_LOADED. A same-sector
+-- metadata change must send even when the previous sector is pending.
+env.GetSectorAlignment = function() return 3 end
+sector = 5598
+env.ProcessEvent("SECTOR_CHANGED", 5598)
+update(5598) -- no stale alignment attached to the change event
+env.ProcessEvent("SECTOR_LOADED")
+quiet()
+ack(5598)
+local aligned=next_message("presence.update")
+assert(aligned.sector==5598 and aligned.sector_faction_id==3)
+ack(5598)
+env.ProcessEvent("SECTOR_LOADED")
+quiet()
+-- Another client may be old; no faction metadata is a valid update.
+env.GetSectorAlignment = function() error("not available") end
+change(5597)
+update(5597)
+ack(5597)
+quiet()
+print("Presence alignment after load, coalescing, and unavailable alignment: PASS")
 
 -- Rapid changes keep only the latest location while an update is pending.
 change(5598)
@@ -319,7 +340,12 @@ subscribed(1, pilot)
 local ui = dofile("tests/mock_presence_hud_ui.lua")()
 local hud, anchor = ui.hud()
 env.HUD, env.iup = hud, ui.api
-local function hud_text() return ui.titles(anchor, true) end
+env.FactionColor_RGB = {[1]="255 0 0", [3]="0 200 100"}
+env.rgbtohex = function(rgb)
+    if rgb == "255 0 0" then return "\127FF0000" end
+    if rgb == "0 200 100" then return "\12700C864" end
+end
+local function hud_text() return (ui.titles(anchor, true):gsub("\127%x%x%x%x%x%x", "")) end
 env.ProcessEvent("PLAYER_ENTERED_GAME")
 cmd("presence", "hud", "status")
 assert(saw("Alliance HUD: off"))
@@ -343,11 +369,13 @@ assert(saw("Wingman: Unknown sector"))
 assert(messages[#messages - 2]:find("2 online, live", 1, true))
 quiet() -- command serves the already-live cache without an RPC
 local jumped = '{"id":10,"name":"Wingman","sector":5597,"sector_name":"Odia M-14",'
-    .. '"updated_at":124,"system_id":22,"system_name":"Odia","faction_id":1,"guild_tag":"TAG"}'
+    .. '"updated_at":124,"system_id":22,"system_name":"Odia","faction_id":1,"guild_tag":"TAG","sector_faction_id":3}'
 delta(3, 10, jumped)
 assert(api.GetPresence().characters[2].sector == 5597)
 assert(api.GetPresence().characters[2].guild_tag == "TAG")
-assert(hud_text():find("Wingman - Odia M-14", 1, true) and not hud_text():find("Current Pilot", 1, true))
+assert(api.GetPresence().characters[2].sector_faction_id == 3)
+assert(ui.titles(anchor,true):find("\127FF0000[TAG] Wingman\127B9F0F0 - \12700C864Odia M-14",1,true))
+assert(hud_text():find("[TAG] Wingman - Odia M-14", 1, true) and not hud_text():find("Current Pilot", 1, true))
 cmd("presence", "hud", "status")
 assert(saw("1 other member online"))
 quiet()
@@ -379,16 +407,16 @@ invalidate(1)
 next_message("presence.subscribe")
 subscribed(9, pilot .. "," .. jumped)
 assert(api.GetPresence().state == "ready" and #api.GetPresence().characters == 2)
-assert(hud_text():find("Wingman - Odia M-14", 1, true))
+assert(hud_text():find("[TAG] Wingman - Odia M-14", 1, true))
 cmd("presence", "hud", "off")
 assert(saw("Alliance HUD: off") and hud_text() == "")
 quiet()
 cmd("presence", "hud", "on")
-assert(hud_text():find("Wingman - Odia M-14", 1, true))
+assert(hud_text():find("[TAG] Wingman - Odia M-14", 1, true))
 env.ProcessEvent("HUD_HIDE")
 assert(hud_text() == "")
 env.ProcessEvent("HUD_SHOW")
-assert(hud_text():find("Wingman - Odia M-14", 1, true))
+assert(hud_text():find("[TAG] Wingman - Odia M-14", 1, true))
 quiet()
 -- Wrong alliance and malformed deltas fail closed; manual refresh is possible.
 delta(10, 10, jumped, 6)
@@ -421,7 +449,7 @@ subscribed(0, pilot .. "," .. jumped, 6)
 next_message("standing.list")
 reply('{"action":"standing.list_result","ok":0,"error":"test"}')
 assert(api.GetPresence().alliance_id == 6 and #api.GetPresence().characters == 2)
-assert(hud_text():find("Wingman - Odia M-14", 1, true))
+assert(hud_text():find("[TAG] Wingman - Odia M-14", 1, true))
 quiet()
 print("Live presence snapshot, deltas, safe copies, gap recovery, access changes and relogin: PASS")
 assert(api.Disconnect())

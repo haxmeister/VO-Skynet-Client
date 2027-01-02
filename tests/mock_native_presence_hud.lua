@@ -1,14 +1,28 @@
 local restricted=dofile("tests/restricted_loader.lua")
 local ui=dofile("tests/mock_presence_hud_ui.lua")()
-local run,env=restricted({iup=ui.api})
+local run,env=restricted({iup=ui.api,
+    FactionColor_RGB={[1]="255 0 0",[3]="0 200 100",[8]="44 55 66"},
+    rgbtohex=function(rgb)
+        if rgb == "255 0 0" then return "\127FF0000" end
+        if rgb == "0 200 100" then return "\12700C864" end
+        if rgb == "44 55 66" then return "\1272C3742" end
+    end})
+local appearance=run("Skynet/appearance.lua")
+local output=run("Skynet/output.lua")(function() end)
 local in_game, reads=true,0
 local cache={state="not_logged_in"}
 local hud,anchor=ui.hud()
 env.HUD=hud
 local adapter=run("Skynet/native_presence_hud.lua")({
     GetPresence=function() reads=reads+1; return cache end
-},function() return in_game end)
-local function text(visible) return ui.titles(anchor,visible) end
+},function() return in_game end, output.character_label, function(row)
+    local info=appearance.GetFaction(row.faction_id) or {}
+    info.guild_tag=row.guild_tag
+    return info
+end, appearance.GetFaction)
+local function raw(visible) return ui.titles(anchor,visible) end
+local function plain(value) return (value:gsub("\127%x%x%x%x%x%x","")) end
+local function text(visible) return plain(raw(visible)) end
 local function ready(rows)
     cache={state="ready",character_id=1,connection_id=1,alliance_id=5,characters=rows}
 end
@@ -27,15 +41,27 @@ assert(not text(true):find("Self",1,true))
 -- exactly the visible lines, so there are no blank row widgets.
 local box=ui.fields[ui.fields[ui.fields[ui.fields[anchor][1]][2]][2]][1]
 local labels=ui.fields[box]
-assert(#labels==2 and ui.fields[labels[2]].title=="Munny - Dau M-10\nSilverAce - Unknown sector")
+assert(#labels==2 and plain(ui.fields[labels[2]].title)=="Munny - Dau M-10\nSilverAce - Unknown sector")
 assert(adapter.Status():find("HUD.pluginlayer",1,true))
 local made,writes,refreshes=ui.stats.created,ui.stats.writes,ui.stats.refreshed
 adapter.StateChanged()
 assert(ui.stats.created==made and ui.stats.writes==writes and ui.stats.refreshed==refreshes)
 -- Rows move with the current cache, not a timer or native map.
-ready({member(2,"Munny","Odia A-1")})
+local colored=member(2,"Munny","Odia A-1")
+colored.faction_id,colored.guild_tag,colored.sector_faction_id=1,"FAMY",8
+ready({colored,member(3,"Unknown")})
 adapter.StateChanged()
-assert(text(true):find("Munny - Odia A-1",1,true) and not text(false):find("SilverAce",1,true))
+assert(text(true):find("[FAMY] Munny - Odia A-1",1,true) and not text(false):find("SilverAce",1,true))
+assert(raw(true):find("\127FF0000[FAMY] Munny\127B9F0F0 - \1272C3742Odia A-1\127B9F0F0\n\127B9F0F0Unknown",1,true))
+-- Invalid metadata and controls never become native color escapes.
+colored.guild_tag="BAD\127FF0000"
+colored.name="Munny\127FF0000"
+colored.sector_faction_id=9999
+ready({colored})
+adapter.StateChanged()
+assert(text(true):find("Munny?FF0000 - Odia A-1",1,true))
+assert(not raw(true):find("[BAD",1,true))
+assert(raw(true):find(" - \127B9F0F0Odia A-1",1,true))
 assert(ui.stats.created==made)
 adapter.HUDHidden()
 assert(text(false)=="")

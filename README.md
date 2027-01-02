@@ -302,6 +302,9 @@ from the server. No location reports or lists are saved by the client.
 Run `/skynet presence hud on` to see alliance members on your
 flight HUD. The panel shows up to six other online characters
 and their current sectors, with a count if more are online.
+Guild tags and character names use the game's faction colors.
+Sector names use their own faction colors when known; otherwise
+they use the normal panel text color.
 Unknown locations remain marked as unknown. Your own character
 is left out because you already know your location.
 

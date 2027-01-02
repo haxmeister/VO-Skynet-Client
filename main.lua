@@ -304,7 +304,7 @@ end
 
 -- A login reply may arrive after VO has changed characters. Confirm
 -- the game identity before reporting any location, including event values.
-refresh_presence = function(event_sector)
+refresh_presence = function(event_sector, changing)
     if unloading or not session then return end
     local account = session.GetAccount()
     if account.state ~= "logged_in" then return end
@@ -323,7 +323,14 @@ refresh_presence = function(event_sector)
         sector = value
     end
     if not valid_sector(sector) then sector = nil end
-    local sent, err = session.UpdatePresence(sector)
+    local alignment
+    if sector and not changing then
+        -- SECTOR_CHANGED may precede the new sector's alignment data.
+        -- Read the current alignment at login or SECTOR_LOADED instead.
+        local read, faction = pcall(function() return GetSectorAlignment() end)
+        if read and valid_sector(faction) then alignment = faction end
+    end
+    local sent, err = session.UpdatePresence(sector, alignment)
     if not sent then report_error("Presence update not sent: " .. tostring(err)) end
 end
 
@@ -996,7 +1003,8 @@ if session then
     else report_error("Native chat adapter unavailable") end
     local presence_ok, presence_result = pcall(function()
         return dofile("Skynet/native_presence_hud.lua")(session,
-            function() return in_game and not unloading end)
+            function() return in_game and not unloading end,
+            output.character_label, remote_appearance, appearance.GetFaction)
     end)
     if presence_ok then presence_hud = presence_result
     else report_error("Native presence HUD unavailable") end
@@ -1064,7 +1072,7 @@ if session then
     end
     function lifecycle:SECTOR_CHANGED(_, sector)
         sighting_observer.Reset()
-        refresh_presence(sector)
+        refresh_presence(sector, true)
         sighting_observer.Schedule()
         if target_notice then target_notice.Reset() end
         if native_charinfo then pcall(native_charinfo.Reset) end
