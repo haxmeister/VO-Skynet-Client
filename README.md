@@ -315,10 +315,11 @@ The adapter does not save markers or poll the server.
 Use `/skynet presence map status` to see the current state, or
 `/skynet presence map refresh` to redraw from the local roster.
 Use `/skynet presence map off` to remove Skynet's colors. The map
-starts disabled each time the interface loads. This first version
-uses the verified ship PDA layout; station and other map layouts,
-and universe-level markers, have not been verified. Sightings are
-not shown on the map.
+starts disabled each time the interface loads. The ship PDA layout
+has been verified in flight. The experimental docked PDA fallback
+looks for a visible native navigation map in the station dialog;
+it still needs live testing. Other layouts and universe-level markers
+have not been verified. Sightings are not shown on the map.
 
 ### Alliance sightings
 

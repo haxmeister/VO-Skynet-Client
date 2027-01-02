@@ -8,6 +8,7 @@ return function(session, native, make_timer, in_game, report_error)
     local records, record_limit, marker_limit = {}, 8, 256
     local cyan = "0 255 255"
     local status, marked, desired_count, cache_state = "off", 0, 0, "not_logged_in"
+    local layout
     local arm, reconcile
     local failed = false
 
@@ -83,21 +84,27 @@ return function(session, native, make_timer, in_game, report_error)
         warn("Native presence color could not be verified; use /skynet presence map off")
     end
 
-    reconcile = function()
-        marked = 0
+    reconcile = function(force_search)
+        marked, layout = 0, nil
         if not wanted and not has_owned() then status = "off"; return end
         if not in_game() then status = wanted and "waiting for game" or "off"; return end
-        local map = native.Locate()
-        if not map then status = wanted and "waiting for native map" or "off"; return end
+        local map = native.Locate(force_search)
+        if not map then
+            for _, record in ipairs(records) do record.was_visible = false end
+            status = wanted and "waiting for native map" or "off"
+            return
+        end
+        layout = map.layout
         local w = map.widget
         local record
         for _, existing in ipairs(records) do
             if existing.root == map.root and existing.widget == w then
                 record = existing
-                break
+            else
+                existing.was_visible = false
             end
         end
-        local visible = native.Visibility(map.root) == "visible" and native.Visibility(w) == "visible"
+        local visible = native.Visible(map)
         if not record and wanted and visible and desired_count > 0 then
             -- Rebuilt screens can return an earlier PDA. Keep records for
             -- at most eight distinct handles, never write to stale ones.
@@ -112,7 +119,8 @@ return function(session, native, make_timer, in_game, report_error)
                 status = "map handle limit"
                 return
             end
-            record = {root = map.root, widget = w, owned = {}, blocked = {}, generation = generation}
+            record = {root = map.root, widget = w, owned = {}, blocked = {}, generation = generation,
+                was_visible = false}
             records[#records+1] = record
         end
         if not record then
@@ -121,20 +129,29 @@ return function(session, native, make_timer, in_game, report_error)
             return
         end
 
+        -- The game may retain an attribute value after losing its
+        -- rendered color. Repaint once when a map reopens or on an
+        -- explicit refresh, even when COLOR readback still matches.
+        local redraw = visible and wanted and (record.redraw or not record.was_visible)
+        record.was_visible = visible
+        if redraw then record.blocked = {} end
+
         -- Invalidation/new alliance first clears all markers from the
         -- old scope, including any retained on a returning map handle.
         local old_scope = record.generation ~= generation
         local cleanup_ok = true
         for sector in pairs(record.owned) do
-            if old_scope or not wanted or not desired[sector] then
+            if old_scope or redraw or not wanted or not desired[sector] then
                 if not clear(record, w, sector) then cleanup_ok = false end
             end
         end
         if not cleanup_ok then
             warn("Native presence color cleanup failed; reload the interface if colors remain")
+            if redraw then record.redraw = true end
             status = "cleanup pending"
             return
         end
+        if redraw then record.redraw = false end
         if old_scope then
             record.generation, record.blocked = generation, {}
         end
@@ -192,7 +209,7 @@ return function(session, native, make_timer, in_game, report_error)
         end
     end
 
-    function adapter.StateChanged()
+    function adapter.StateChanged(force_search)
         local next_scope, fresh, count = nil, {}, 0
         if wanted and in_game() then
             local snapshot = session.GetPresence()
@@ -218,15 +235,14 @@ return function(session, native, make_timer, in_game, report_error)
         end
         if next_scope ~= scope then generation, scope = generation + 1, next_scope end
         desired, desired_count = fresh, count
-        reconcile()
+        reconcile(force_search)
         if (wanted and desired_count > 0) or has_owned() then arm() else stop_timer() end
     end
 
     function adapter.Enable()
         if not in_game() then return nil, "Enter the game first" end
-        wanted, failed = true, false
-        adapter.StateChanged()
-        return true
+        wanted = true
+        return adapter.Refresh()
     end
     function adapter.Disable()
         wanted = false
@@ -235,8 +251,10 @@ return function(session, native, make_timer, in_game, report_error)
     end
     function adapter.Refresh()
         failed = false
-        for _, record in ipairs(records) do record.blocked = {} end
-        adapter.StateChanged()
+        for _, record in ipairs(records) do
+            record.blocked, record.redraw = {}, true
+        end
+        adapter.StateChanged(true)
         return true
     end
     function adapter.Resume()
@@ -253,6 +271,7 @@ return function(session, native, make_timer, in_game, report_error)
     function adapter.Status()
         return (wanted and "on" or "off") .. " (" .. status
             .. (wanted and "; roster: " .. tostring(cache_state) or "")
+            .. (wanted and layout and "; " .. layout .. " PDA" or "")
             .. (has_owned() and marked == 0 and "; retained colors pending map access" or "")
             .. "; " .. tostring(marked) .. " marked, " .. tostring(desired_count) .. " live alliance sectors)"
     end

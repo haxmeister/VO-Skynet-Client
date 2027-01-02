@@ -354,14 +354,20 @@ the clicked map item or add system notes. The adapter accepts sector
 IDs 1 through 8448 and at most 256 distinct sectors; larger sets are
 hidden rather than partially drawn.
 
-It checks the verified native ship PDA map every 500 ms only while
-there are colors to draw or remove. No timer reads the roster or
-sends network requests. It does not overwrite an existing color,
+It checks the native PDA map every 500 ms only while there are
+colors to draw or remove. The ship PDA uses its verified widget
+chain; the experimental station fallback finds a single visible
+navmap within the current station dialog and caches only its
+child-index path for later validation. It checks the visible parent
+chain and reapplies colors once when the map reopens, even if the
+stored color still matches. No timer reads the roster or sends
+network requests. It does not overwrite an existing color,
 and only clears its own matching colors. Rebuilt handles are
 checked before use; cleanup on a replaced map is deferred until the
 same handle is current again. The experimental adapter is off by
 default. Its commands are `/skynet presence map on`, `off`,
-`status` and `refresh`; the last command uses only the local cache.
+`status` and `refresh`; the last command redraws the owned colors
+from the local cache, even if their attributes were already set.
 No new server protocol or public Lua API is needed.
 
 ### Alliance sightings

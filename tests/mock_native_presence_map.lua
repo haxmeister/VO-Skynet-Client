@@ -5,17 +5,19 @@ local fields, handles, writes, timers, warnings = {}, {}, {}, {}, {}
 local cache, reads, playing = {state = "not_logged_in"}, 0, true
 local cyan = "0 255 255"
 local active_map
-local function widget(kind, child)
+local function widget(kind, ...)
     local handle = assert(io.tmpfile())
     handles[#handles+1] = {handle, debug.getmetatable(handle)}
-    local data = {kind = kind, visible = "YES", [1] = child}
+    local data = {kind = kind, visible = "YES", rendered = {}, ...}
     fields[handle] = data
-    if child then fields[child].parent = handle end
+    for _, child in ipairs(data) do fields[child].parent = handle end
     debug.setmetatable(handle, {
         __index = function(_, key)
             if kind == "navmap" then
-                assert(handle == active_map, "stale native map read")
                 if key:match("^color%d+$") then key = key:upper() end
+                if key:match("^COLOR%d+$") then
+                    assert(handle == active_map, "stale native map color read")
+                end
             end
             return data[key]
         end,
@@ -24,6 +26,7 @@ local function widget(kind, child)
             assert(key:match("^COLOR%d+$") and (value == cyan or value == nil))
             writes[#writes+1] = {handle, key, value}
             data[key] = value
+            data.rendered[key] = value
         end,
     })
     return handle
@@ -156,9 +159,68 @@ assert(#timers == n)
 count(16)
 assert(adapter.Enable())
 count(17)
+-- VO can retain a COLOR attribute even if its visual color was lost.
+-- Simulate a closed ancestor dialog with tab and map still locally
+-- visible. Reopening reapplies the color once, not every timer tick.
+local outer = widget("dialog", r2)
+fields[outer].visible = "NO"
+fields[m2].rendered.COLOR4772 = nil
+tick()
+count(17)
+assert(adapter.Status():find("waiting for visible map", 1, true))
+fields[outer].visible = "YES"
+tick()
+count(19)
+assert(fields[m2].rendered.COLOR4772 == cyan)
+tick()
+count(19)
+-- Explicit refresh must redraw an apparently identical attribute.
+fields[m2].rendered.COLOR4772 = nil
+assert(adapter.Refresh())
+count(21)
+assert(fields[m2].rendered.COLOR4772 == cyan)
+tick()
+count(21)
 adapter.StopGame()
-count(18)
+count(22)
 assert(fields[m2].COLOR4772 == nil and timers[#timers].killed)
+-- Docked PDA: the ship navigation tree still exists, but a different
+-- navmap belongs to the visible station dialog anchored by station chat.
+local station_chat = widget("vbox")
+local station_navmap = widget("navmap")
+local station_page = widget("hbox", widget("frame", station_navmap))
+local station_dialog = widget("dialog", widget("frame", station_chat), station_page)
+env.StationChatArea = station_chat
+fields[outer].visible = "NO"
+active_map = station_navmap
+adapter.Resume()
+count(23)
+assert(fields[station_navmap].COLOR4772 == cyan and fields[m2].COLOR4772 == nil)
+tick()
+count(23)
+-- Cached station path is usable for cleanup even when its page closes.
+fields[station_page].visible = "NO"
+cache = {state="paused"}
+adapter.StateChanged()
+count(24)
+assert(fields[station_navmap].COLOR4772 == nil)
+fields[station_page].visible = "YES"
+ready({pilot(10,4773)}, 6)
+adapter.StateChanged()
+count(25)
+assert(fields[station_navmap].COLOR4773 == cyan)
+adapter.Disable()
+count(26)
+assert(fields[station_navmap].COLOR4773 == nil)
+-- An uncached station dialog with two visible native maps is ambiguous.
+-- Neither is selected over the hidden, known ship tree.
+local second_map = widget("navmap")
+fields[station_dialog][3] = second_map
+fields[second_map].parent = station_dialog
+local locator = run("Skynet/native_navmap.lua")
+local ambiguous = locator.Locate()
+assert(ambiguous and ambiguous.widget == m2 and not locator.Visible(ambiguous))
+count(26)
 playing = false
 assert(not adapter.Enable())
 assert(#warnings == 0)
@@ -166,4 +228,4 @@ for _, entry in ipairs(handles) do
     debug.setmetatable(entry[1], entry[2])
     entry[1]:close()
 end
-print("Native alliance map: opt-in, live markers, moves, external colors, invalidation, rebuilt map and cleanup: PASS")
+print("Native alliance map: opt-in, live markers, moves, external colors, invalidation, rebuilt map, reopened ancestor, redraw, docked map and cleanup: PASS")

@@ -13,7 +13,7 @@ end
 
 function probe.Run(emit)
     local function line(text) emit("Navmap probe: " .. text) end
-    local map, reason = locate()
+    local map, reason = locate(true)
     if not map then line(reason); return end
     local api, root, w = map.api, map.root, map.widget
     line(map.path .. " = navmap")
@@ -180,10 +180,10 @@ end
 
 function probe.Paint(make_timer, notify, explicit_id)
     if active then return nil, "Clear the active test color first" end
-    local map, reason = locate()
+    local map, reason = locate(true)
     if not map then return nil, reason end
     local w = map.widget
-    if visibility(map.root) ~= "visible" or visibility(w) ~= "visible" then
+    if not native.Visible(map) then
         return nil, "Open the system map first"
     end
     local sector
