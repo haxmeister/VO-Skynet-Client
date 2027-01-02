@@ -23,6 +23,11 @@ assert(adapter.Enable())
 assert(ui.stats.appended==1 and text(true):find("SKYNET | ALLIANCE (2)",1,true))
 assert(text(true):find("Munny - Dau M-10",1,true) and text(true):find("SilverAce - Unknown sector",1,true))
 assert(not text(true):find("Self",1,true))
+-- The passive panel uses only two native labels: its body contains
+-- exactly the visible lines, so there are no blank row widgets.
+local box=ui.fields[ui.fields[ui.fields[ui.fields[anchor][1]][2]][2]][1]
+local labels=ui.fields[box]
+assert(#labels==2 and ui.fields[labels[2]].title=="Munny - Dau M-10\nSilverAce - Unknown sector")
 assert(adapter.Status():find("HUD.pluginlayer",1,true))
 local made,writes,refreshes=ui.stats.created,ui.stats.writes,ui.stats.refreshed
 adapter.StateChanged()

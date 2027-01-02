@@ -139,7 +139,9 @@ return function(session, in_game)
             r.group, r.content, r.labels = nil, nil, {}
         end
         local props = {gap=1, margin="7x4", alignment="ALEFT", expand="NO"}
-        for i = 1, limit+2 do
+        -- Invisible IUP labels can still reserve layout height. Use
+        -- just a heading and a multiline body sized to the actual roster.
+        for i = 1, 2 do
             local w = make("label", {title="", font=font, expand="HORIZONTAL",
                 alignment="ALEFT", fgcolor=i == 1 and "255 180 85" or "185 240 240"})
             if not w then discard(); return end
@@ -157,7 +159,7 @@ return function(session, in_game)
             -- Bottom-centre position follows the user's older Skynet2
             -- overlay. Only passive fill/box/label objects are used.
             local left, right = make("fill", {}), make("fill", {})
-            local top, bottom = make("fill", {size="%68"}), make("fill", {})
+            local top, bottom = make("fill", {size="%76"}), make("fill", {})
             if not left or not right or not top or not bottom then discard(); return end
             local row = make("hbox", {left, panel, right, expand="HORIZONTAL"})
             if not row then discard(); return end
@@ -188,20 +190,19 @@ return function(session, in_game)
         return value
     end
     local function rows(snapshot)
-        local titles, count = {}, 0
+        local lines, count = {}, 0
         for _, row in ipairs(snapshot.characters) do
             if row.id ~= snapshot.character_id then
                 count = count+1
                 if count <= limit then
-                    titles[count+1] = clean(row.name, 32) .. " - "
+                    lines[count] = clean(row.name, 32) .. " - "
                         .. (row.sector and clean(row.sector_name, 28) or "Unknown sector")
                 end
             end
         end
-        titles[1] = "SKYNET | ALLIANCE (" .. count .. ")"
-        if count == 0 then titles[2] = "No other members online" end
-        if count > limit then titles[limit+2] = "+ " .. (count-limit) .. " more  (/skynet presence)" end
-        return titles, count
+        if count == 0 then lines[1] = "No other members online" end
+        if count > limit then lines[#lines+1] = "+ " .. (count-limit) .. " more  (/skynet presence)" end
+        return {"SKYNET | ALLIANCE (" .. count .. ")", table.concat(lines, "\n")}, count
     end
 
     function adapter.StateChanged()
