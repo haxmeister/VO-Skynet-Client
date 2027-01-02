@@ -300,8 +300,9 @@ from the server. No location reports or lists are saved by the client.
 
 #### Alliance presence HUD
 
-Run `/skynet presence hud on` to see alliance members on your
-flight HUD. The panel shows up to six other online characters
+The alliance presence panel is enabled by default and appears on
+your flight HUD when the live roster is ready. It shows up to six
+other online characters
 and their current sectors, with a count if more are online.
 Guild tags and character names use the game's faction colors.
 Sector names use their own faction colors when known; otherwise
@@ -310,8 +311,9 @@ Unknown locations remain marked as unknown. Your own character
 is left out because you already know your location.
 
 Use `/skynet presence hud off` to remove the panel,
+`/skynet presence hud on` to show it again,
 `/skynet presence hud toggle` to switch it on or off, and
-`/skynet presence hud status` to check its state. It starts off
+`/skynet presence hud status` to check its state. It starts on
 each time the interface loads.
 
 The panel uses the live roster in memory. It adds no network
@@ -339,8 +341,9 @@ allowed members of your own alliance.
 Use `/skynet sightings` to check grants and see recent reports,
 including the sector, report age and observer. Use
 `/skynet sightings probe` to check which local contacts VO exposes.
-Run `/skynet sightings hud on` to show up to six recent players on
-the flight HUD, newest first, with their guild tags, faction colors,
+The sightings panel is enabled by default for members with
+permission to receive sightings. It shows up to six recent players
+on the flight HUD, newest first, with their guild tags, faction colors,
 sector, age, and known ally or KOS status. Renewals update the age
 without moving the row. Newly seen players or players spotted in a
 different sector move to the top. Known colors stay visible when a
@@ -351,9 +354,11 @@ character and players whose locations are already shown in the
 alliance presence HUD. Other sightings stay visible, including
 alliance members whose live locations are not shown.
 
-Both HUD panels sit side by side between the radars when enabled.
-Either panel can be turned off on its own; the remaining panel
-stays centered.
+Both HUD panels sit side by side between the radars, with alliance
+presence on the left and sightings on the right. Either panel can
+be turned off on its own; the remaining panel stays centered.
+Use `/skynet sightings hud off`, `on`, `toggle`, or `status` to
+control the sightings panel.
 
 ### Alliance standings and warranties
 

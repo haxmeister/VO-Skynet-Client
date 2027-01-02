@@ -348,8 +348,6 @@ end
 local function hud_text() return (ui.titles(anchor, true):gsub("\127%x%x%x%x%x%x", "")) end
 env.ProcessEvent("PLAYER_ENTERED_GAME")
 cmd("presence", "hud", "status")
-assert(saw("Alliance HUD: off"))
-cmd("presence", "hud", "on")
 assert(saw("Alliance HUD: on") and hud_text():find("No other members online", 1, true))
 next_message("standing.list")
 reply('{"action":"standing.list_result","ok":0,"error":"test"}')

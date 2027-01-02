@@ -368,7 +368,8 @@ identity changes clear its contents using the same roster events
 that other UI plugins receive. Interface teardown leaves native
 widget destruction to VO.
 
-The panel is off by default. Commands are
+The panel is on by default each time the interface loads, but only
+renders a ready, authorized roster. Commands are
 `/skynet presence hud on`, `off`, `toggle` and `status`.
 The existing `/skynet presence` still shows the complete list.
 Sector colors require a server and reporting client that support the
@@ -428,8 +429,10 @@ cannot reserve sighting actions.
 `/skynet sightings probe` lists locally confirmed contacts without
 making a report. It helps test the native APIs in the game.
 `/skynet sightings hud on`, `off`, `toggle` and `status` control a
-passive HUD panel independent of alliance presence. Both panels
-share a centered native row between the radars. The sightings HUD
+passive HUD panel independent of alliance presence. It is on by
+default, but renders only when receiving is permitted. Both panels
+share a centered native row between the radars, with presence on
+the left and sightings on the right in fixed slots. The sightings HUD
 excludes the local game character and characters whose known
 locations are already displayed by the presence HUD. This filter
 only affects the HUD, not `GetSightings()` or the text command.

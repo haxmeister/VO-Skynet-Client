@@ -30,18 +30,24 @@ end
 local function member(id,name,sector)
     return {id=id,name=name,sector=sector and 4765 or nil,sector_name=sector}
 end
-ready({member(1,"Self","Dau L-10"),member(2,"Munny","Dau M-10"),member(3,"SilverAce")})
 local initial=ui.stats.created
+assert(adapter.Status():find("on",1,true))
 adapter.StateChanged()
-assert(reads==0 and ui.stats.created==initial)
-assert(adapter.Enable())
+assert(reads==1 and ui.stats.created==initial) -- wait for authorized data
+ready({member(1,"Self","Dau L-10"),member(2,"Munny","Dau M-10"),member(3,"SilverAce")})
+adapter.StateChanged() -- shown automatically when ready
+assert(adapter.Enable()) -- still idempotent
 assert(ui.stats.appended==1 and text(true):find("SKYNET | ALLIANCE (2)",1,true))
 assert(text(true):find("Munny - Dau M-10",1,true) and text(true):find("SilverAce - Unknown sector",1,true))
 assert(not text(true):find("Self",1,true))
 -- The passive panel uses only two native labels: its body contains
 -- exactly the visible lines, so there are no blank row widgets.
 local holder=ui.fields[ui.fields[ui.fields[anchor][1]][2]][2]
-local box=ui.fields[ui.fields[holder][1]][1]
+local left_slot,right_slot=ui.fields[holder][1],ui.fields[holder][2]
+local box=ui.fields[ui.fields[left_slot][1]][1]
+local function panel_count()
+    return #ui.fields[left_slot]+#ui.fields[right_slot]
+end
 local labels=ui.fields[box]
 assert(#labels==2 and plain(ui.fields[labels[2]].title)=="Munny - Dau M-10\nSilverAce - Unknown sector")
 assert(adapter.Status():find("HUD.pluginlayer",1,true))
@@ -104,7 +110,9 @@ local spots=run("Skynet/native_sightings_hud.lua")(new_panel, {
 }, function() return in_game end, output.character_label,
     function() return {} end, appearance.GetFaction,
     function() return {SetTimeout=function() end,Kill=function() end} end, nil, adapter.DisplayedLocations)
-assert(spots.Enable() and #ui.fields[anchor]==1 and #ui.fields[holder]==2)
+assert(spots.Status():find("on",1,true))
+spots.StateChanged()
+assert(#ui.fields[anchor]==1 and panel_count()==2)
 assert(text(true):find("SKYNET | ALLIANCE",1,true) and text(true):find("SKYNET | SIGHTINGS",1,true))
 assert(text(true):find("Visitor - Dau L-10 (10s) KOS",1,true))
 assert(raw(true):find(" - \12700C864Dau L-10",1,true))
@@ -121,19 +129,24 @@ ready(many)
 adapter.StateChanged()
 spots.StateChanged()
 assert(not text(true):find("pilot2 - Dau L-10",1,true))
-assert(spots.Disable() and #ui.fields[anchor]==1 and #ui.fields[holder]==1 and not text(true):find("Visitor",1,true))
-assert(spots.Enable() and #ui.fields[holder]==2)
-assert(adapter.Disable() and #ui.fields[holder]==1 and text(true):find("Visitor",1,true))
+assert(spots.Disable() and #ui.fields[anchor]==1 and panel_count()==1 and not text(true):find("Visitor",1,true))
+assert(spots.Enable() and panel_count()==2)
+assert(adapter.Disable() and panel_count()==1 and text(true):find("Visitor",1,true))
 spots.StateChanged()
 assert(text(true):find("pilot2 - Dau L-10",1,true))
 assert(not text(true):find("SKYNET | ALLIANCE",1,true))
 assert(spots.Disable() and not ui.fields[anchor][1])
 -- Enable in the opposite order; the same host is still used.
+assert(spots.Status():find("off",1,true))
 assert(spots.Enable() and #ui.fields[anchor]==1)
 assert(adapter.Enable() and #ui.fields[anchor]==1)
 spots.StateChanged()
 assert(not text(true):find("pilot2 - Dau L-10",1,true))
-assert(text(true):find("SKYNET | ALLIANCE",1,true) and text(true):find("SKYNET | SIGHTINGS",1,true))
+assert(text(true):find("SKYNET | ALLIANCE",1,true) < text(true):find("SKYNET | SIGHTINGS",1,true))
+-- Toggling just presence must keep it on the left after returning.
+assert(adapter.Disable() and adapter.Enable())
+spots.StateChanged()
+assert(text(true):find("SKYNET | ALLIANCE",1,true) < text(true):find("SKYNET | SIGHTINGS",1,true))
 assert(adapter.Disable() and spots.Disable() and not ui.fields[anchor][1])
 -- Current HUD can change to a modern empty auxiliary box. Do not use
 -- a busy box, a dialog, a navmap, or an old HUD's native controls.

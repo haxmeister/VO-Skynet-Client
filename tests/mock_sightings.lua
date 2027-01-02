@@ -328,7 +328,7 @@ local ui = dofile("tests/mock_presence_hud_ui.lua")()
 local hud, anchor = ui.hud()
 env.HUD, env.iup = hud, ui.api
 env.ProcessEvent("HUD_SHOW")
-cmd("sightings", "hud", "on")
+cmd("sightings", "hud", "status")
 assert(saw("Sightings HUD: on") and ui.titles(anchor,true):find("No recent sightings",1,true))
 local function received(id, stamp, label, observer, extra, sector_id)
     reply('{"action":"sighting.reported","alliance_id":5,"vo_character_id":' .. id

@@ -8,8 +8,9 @@ return function(session, in_game, character_label, remote_appearance, get_factio
     local adapter = {}
     options = options or {}
     local ticker
-    local wanted, hud_shown = false, true
-    local status, shown_count = "off", 0
+    local wanted, hud_shown = true, true
+    local status, shown_count = "waiting for game", 0
+    local slot_name = options.kind == "sightings" and "sightings" or "presence"
     local displayed_locations = {}
     local records, limit, max_records = {}, 6, 8
 
@@ -42,6 +43,8 @@ return function(session, in_game, character_label, remote_appearance, get_factio
     end
     local function host_owned(host)
         if not host or not host.group or parent(host.api, host.group) ~= host.anchor then return false end
+        if not host.slots or parent(host.api, host.slots.presence) ~= host.holder
+            or parent(host.api, host.slots.sightings) ~= host.holder then return false end
         local w = host.holder
         for _ = 1, 4 do
             if w == host.group then return true end
@@ -87,7 +90,8 @@ return function(session, in_game, character_label, remote_appearance, get_factio
     end
     local function owned(current, r)
         if not current or not r or current.hud ~= r.hud or current.anchor ~= r.anchor
-            or not r.group or not host_owned(r.host) or parent(r.api, r.group) ~= r.host.holder then return false end
+            or not r.group or not host_owned(r.host)
+            or r.slot ~= r.host.slots[slot_name] or parent(r.api, r.group) ~= r.slot then return false end
         for _, w in ipairs(r.labels) do
             if kind(r.api, w) ~= "label" or parent(r.api, w) ~= r.content then return false end
         end
@@ -130,7 +134,8 @@ return function(session, in_game, character_label, remote_appearance, get_factio
                 if record == r then table.remove(records, i); break end
             end
             local host = r.host
-            if host_owned(host) and get(function() return host.holder[1] end) == nil
+            if host_owned(host) and get(function() return host.slots.presence[1] end) == nil
+                and get(function() return host.slots.sightings[1] end) == nil
                 and call(r.api.Detach, host.group) and parent(r.api, host.group) == nil then
                 if call(r.api.Destroy, host.group) then
                     for i, item in ipairs(hosts) do
@@ -191,12 +196,17 @@ return function(session, in_game, character_label, remote_appearance, get_factio
         local host = find_host(current.hud, current.anchor)
         local new_host = not host
         if new_host then
-            -- Both panels share a single centered horizontal row. If only
-            -- one is enabled, it stays centered in the original position.
+            -- Fixed, empty native slots give the alliance frame the
+            -- left position even when sighting permission arrives first
+            -- or the user toggles either panel. No native reordering.
+            local left_slot = make("vbox", {slot_name == "presence" and panel or nil, expand="NO"})
+            local right_slot = make("vbox", {slot_name == "sightings" and panel or nil, expand="NO"})
+            if not left_slot or not right_slot then discard(); return end
             local holder_kind = type(get(function() return api.hbox end)) == "function" and "hbox" or "vbox"
-            local holder = make(holder_kind, {panel, gap=8, expand="NO", alignment="ATOP"})
+            local holder = make(holder_kind, {left_slot, right_slot, gap=8, expand="NO", alignment="ATOP"})
             if not holder then discard(); return end
-            host = {hud=current.hud, anchor=current.anchor, api=api, holder=holder, group=holder}
+            host = {hud=current.hud, anchor=current.anchor, api=api, holder=holder, group=holder,
+                slots={presence=left_slot, sightings=right_slot}}
             if current.overlay then
                 local left, right = make("fill", {}), make("fill", {})
                 local top, bottom = make("fill", {size="%76"}), make("fill", {})
@@ -206,7 +216,7 @@ return function(session, in_game, character_label, remote_appearance, get_factio
                 host.group = make("vbox", {top, row, bottom, expand="YES", alignment="ACENTER"})
                 if not host.group then discard(); return end
             end
-            r.host = host
+            r.host, r.slot = host, host.slots[slot_name]
             if not call(api.Append, r.anchor, host.group) or not owned(current, r) then
                 if owned(current, r) then remove(current, r)
                 elseif parent(api, host.group) == nil then discard() end
@@ -214,8 +224,9 @@ return function(session, in_game, character_label, remote_appearance, get_factio
             end
             hosts[#hosts+1] = host
         else
-            r.host = host
-            if not call(api.Append, host.holder, panel) or not owned(current, r) then
+            r.host, r.slot = host, host.slots[slot_name]
+            if get(function() return r.slot[1] end) ~= nil then discard(); return end
+            if not call(api.Append, r.slot, panel) or not owned(current, r) then
                 if owned(current, r) then remove(current, r)
                 elseif parent(api, panel) == nil then discard() end
                 return
