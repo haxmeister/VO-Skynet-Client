@@ -478,13 +478,25 @@ local function run_intelligence_probe()
     end
 end
 
-local function run_navmap_probe()
+local function run_navmap_probe(action)
     if not in_game or unloading then report_error("Enter the game first"); return end
-    if not navmap_probe_ok or type(navmap_probe) ~= "function" then
+    if not navmap_probe_ok or type(navmap_probe) ~= "table" then
         report_error("Navmap probe unavailable"); return
     end
+    local function color_result(ok, message)
+        if ok then report(message) else report_error(message) end
+    end
+    if action == "color" then
+        local ran, ok, message = pcall(navmap_probe.Paint, function() return Timer() end, color_result)
+        if ran then color_result(ok, message) else report_error("Navmap color test failed; reload the interface") end
+        return
+    elseif action == "clear" then
+        local ran, ok, message = pcall(navmap_probe.Clear)
+        if ran then color_result(ok, message) else report_error("Navmap color reset failed; reload the interface") end
+        return
+    end
     report("Navmap probe started")
-    local ran = pcall(navmap_probe, report)
+    local ran = pcall(navmap_probe.Run, report)
     if ran then report("Navmap probe complete") else report_error("Navmap probe failed") end
 end
 
@@ -899,7 +911,7 @@ local function help()
     report("/skynet test target - Compare the current target's VO character IDs")
     report("/skynet test faction - Check native faction colors and guild tag")
     report("/skynet test intelligence - Inspect native HUD and map anchors")
-    report("/skynet test navmap - Inspect the confirmed native navigation map")
+    report("/skynet test navmap [color | clear] - Inspect or test one navigation-map color")
     report("/skynet chat public <message> - Send to Skynet public chat")
     report("/skynet chat alliance <message> - Send to Skynet alliance chat")
     report("/say_public and /say_alliance - Open native flight chat prompts")
@@ -956,6 +968,15 @@ RegisterUserCommand("skynet", function(_, args)
     end
     if name == "test" then
         local test = args[2] and tests[string.lower(args[2])]
+        if test == run_navmap_probe and args[3] ~= nil then
+            local action = string.lower(args[3])
+            if args[4] or (action ~= "color" and action ~= "clear") then
+                report_error("Usage: /skynet test navmap [color | clear]")
+            else
+                test(action)
+            end
+            return
+        end
         if not test or args[3] ~= nil then
             report_error("Usage: /skynet test [json | framing | target | faction | intelligence | navmap]")
             return
@@ -1019,6 +1040,7 @@ if session then
 
     local lifecycle = {}
     function lifecycle:UNLOAD_INTERFACE()
+        if navmap_probe_ok and type(navmap_probe) == "table" then pcall(navmap_probe.Clear) end
         unloading, in_game = true, false
         sighting_observer.Reset()
         if native_chat then pcall(native_chat.StopGame) end
@@ -1027,6 +1049,7 @@ if session then
         session.Stop()
     end
     function lifecycle:PLAYER_LOGGED_OUT()
+        if navmap_probe_ok and type(navmap_probe) == "table" then pcall(navmap_probe.Clear) end
         in_game, auto_attempted = false, false
         sighting_observer.Reset()
         if native_chat then pcall(native_chat.StopGame) end

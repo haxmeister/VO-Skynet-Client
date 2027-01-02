@@ -422,9 +422,20 @@ callbacks. The probe now reads the two ID attributes and
 the apparent color attributes for the current game sector
 and clicked item. A historical [VO community example](https://www.vendetta-online.com/x/msgboard/16/26791)
 used `COLOR<sector ID>` to set individual sector colors.
-We have not tested a color change or restoration on the
-current client. No native callbacks or opaque NAVMAP_DATA
-are invoked or traversed.
+The live read-only probe found that CURRENTID matched the
+game sector, CLICKEDID matched the selected map item, and
+both indexed color attributes returned nil.
+
+Select an uncolored sector on the system map and run
+`/skynet test navmap color`. This tries one temporary magenta
+color on the clicked item only. A timer attempts to restore
+its initial nil state after 30 seconds. Use
+`/skynet test navmap clear` to clear it sooner. The test refuses
+to overwrite any readable existing color, does not save
+anything, and never invokes map callbacks or accesses
+opaque NAVMAP_DATA. Visual changes and restoration still
+need a live test. If the color does not clear, reload the
+interface.
 
 ### Alliance standings and warranties
 

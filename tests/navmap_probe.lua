@@ -1,36 +1,60 @@
--- The flight probe found this native navigation-map layout in VO.
--- Read only the currently exposed handle and its attribute names.
-return function(emit)
-    local function get(fn)
-        local ok, value = pcall(fn)
-        if ok then return value end
-    end
-    local function line(text) emit("Navmap probe: " .. text) end
+-- Read-only map investigation and an explicitly requested, temporary
+-- color test on a single selected map item.
+local probe = {}
+local function get(fn)
+    local ok, value = pcall(fn)
+    if ok then return value end
+end
+
+-- Resolve only the verified current widget chain. Never access saved
+-- native handles before proving they still belong to this interface.
+local function locate()
     local api = get(function() return iup end)
     if type(api) ~= "table" or type(get(function() return api.GetType end)) ~= "function"
         or type(get(function() return api.GetParent end)) ~= "function" then
-        line("IUP inspection unavailable"); return
+        return nil, "IUP inspection unavailable"
     end
     local function kind(w)
         if type(w) == "userdata" then return get(function() return api.GetType(w) end) end
     end
     local root = get(function() return PDAShipNavigationTab end)
-    if kind(root) ~= "hbox" then line("Navigation tab unavailable"); return end
+    if kind(root) ~= "hbox" then return nil, "Navigation tab unavailable" end
     local w, path = root, "PDAShipNavigationTab"
     for _, expected in ipairs({"frame", "hbox", "zbox", "navmap"}) do
         local child = get(function() return w[1] end)
         path = path .. "[1]"
         if kind(child) ~= expected or get(function() return api.GetParent(child) end) ~= w then
-            line("Layout differs at " .. path .. " (expected " .. expected .. ")")
-            return
+            return nil, "Layout differs at " .. path .. " (expected " .. expected .. ")"
         end
         w = child
     end
-    line(path .. " = navmap")
-    local function visibility(handle)
-        local value = get(function() return handle.visible end)
-        return value == "YES" and "visible" or value == "NO" and "hidden" or "unknown"
+    return {api = api, root = root, widget = w, path = path}
+end
+local function visibility(handle)
+    local value = get(function() return handle.visible end)
+    return value == "YES" and "visible" or value == "NO" and "hidden" or "unknown"
+end
+local function attribute(w, name)
+    local ok, value = pcall(function() return w[name] end)
+    if ok and value ~= nil then return true, value end
+    local lower_ok, lower_value = pcall(function() return w[string.lower(name)] end)
+    if lower_ok and lower_value ~= nil then return true, lower_value end
+    return ok or lower_ok, nil
+end
+local function id(value)
+    if type(value) == "string" and #value <= 10 and value:match("^%d+$") then
+        value = tonumber(value)
     end
+    if type(value) == "number" and value >= 1 and value <= 2147483647
+        and value == math.floor(value) then return value end
+end
+
+function probe.Run(emit)
+    local function line(text) emit("Navmap probe: " .. text) end
+    local map, reason = locate()
+    if not map then line(reason); return end
+    local api, root, w = map.api, map.root, map.widget
+    line(map.path .. " = navmap")
     line("Tab: " .. visibility(root) .. "; map: " .. visibility(w))
 
     -- VO's IUP adapter has exposed GetAttributes on other native widgets.
@@ -84,20 +108,6 @@ return function(emit)
     -- Both live maps exposed CURRENTID and CLICKEDID. They may be
     -- numeric strings and their meaning can differ by map view. Do
     -- not read NAVMAP_DATA: its representation and ownership are unknown.
-    local function attribute(name)
-        local ok, value = pcall(function() return w[name] end)
-        if ok and value ~= nil then return true, value end
-        local lower_ok, lower_value = pcall(function() return w[string.lower(name)] end)
-        if lower_ok and lower_value ~= nil then return true, lower_value end
-        return ok or lower_ok, nil
-    end
-    local function id(value)
-        if type(value) == "string" and #value <= 10 and value:match("^%d+$") then
-            value = tonumber(value)
-        end
-        if type(value) == "number" and value >= 1 and value <= 2147483647
-            and value == math.floor(value) then return value end
-    end
     local function display_id(ok, value)
         if not ok then return "unavailable" end
         if value == nil then return "nil" end
@@ -107,8 +117,8 @@ return function(emit)
         if type(value) == "string" and #value <= 11 and value:match("^%-?%d+$") then return value end
         return type(value)
     end
-    local current_ok, current = attribute("CURRENTID")
-    local clicked_ok, clicked = attribute("CLICKEDID")
+    local current_ok, current = attribute(w, "CURRENTID")
+    local clicked_ok, clicked = attribute(w, "CLICKEDID")
     line("CURRENTID=" .. display_id(current_ok, current)
         .. "; CLICKEDID=" .. display_id(clicked_ok, clicked))
     local sector_ok, current_sector = pcall(function() return GetCurrentSectorid() end)
@@ -120,7 +130,7 @@ return function(emit)
         local key = "COLOR" .. string.format("%.0f", number)
         if colors[key] then return end
         colors[key] = true
-        local ok, stored = attribute(key)
+        local ok, stored = attribute(w, key)
         local display
         if not ok then display = "unavailable"
         elseif type(stored) == "string" and #stored <= 32
@@ -164,3 +174,109 @@ return function(emit)
         line("SystemNotes: " .. type(notes))
     end
 end
+
+-- One brief manual color test. Magenta is only a diagnostic, not a
+-- proposed intelligence color. Nothing is written to settings or notes.
+local active
+local test_color = "255 0 255"
+
+local function owns_color(value)
+    return type(value) == "string" and value:match("^%s*255%s+0%s+255%s*$") ~= nil
+end
+
+function probe.Clear()
+    local record = active
+    if not record then return true, "No active test color" end
+    active = nil
+    local timer = record.timer
+    record.timer = nil
+    if timer then pcall(function() timer:Kill() end) end
+    local map = locate()
+    if not map or map.widget ~= record.widget or map.root ~= record.root then
+        return true, "Map changed; test handle discarded"
+    end
+    local w = map.widget
+    local read, value = attribute(w, record.key)
+    if not read then
+        active = record
+        return nil, "Could not read test color; reload the interface"
+    end
+    if value ~= nil and not owns_color(value) then
+        return true, "Map color changed independently; left unchanged"
+    end
+    -- The test never overwrites an existing readable color. A nil value
+    -- is the observed initial state, so resetting to nil is the first
+    -- restoration test. We still need visual confirmation in VO.
+    local ok = pcall(function() w[record.key] = nil end)
+    local verified, after = attribute(w, record.key)
+    if not ok or not verified or after ~= nil then
+        active = record
+        return nil, "Could not verify color reset; reload the interface"
+    end
+    return true, "Test color cleared: " .. record.key
+end
+
+function probe.Paint(make_timer, notify)
+    if active then return nil, "Clear the active test color first" end
+    local map, reason = locate()
+    if not map then return nil, reason end
+    local w = map.widget
+    if visibility(map.root) ~= "visible" or visibility(w) ~= "visible" then
+        return nil, "Open the system map first"
+    end
+    local read, clicked = attribute(w, "CLICKEDID")
+    local sector = read and id(clicked)
+    -- The first 32 items are ambiguous with universe-map system IDs.
+    -- The current supported universe has 33 systems of 256 sectors.
+    if not sector or sector <= 32 or sector > 8448 then
+        return nil, "Select a sector on the system map first (ID over 32)"
+    end
+    local key = "COLOR" .. string.format("%.0f", sector)
+    local old_ok, old = attribute(w, key)
+    if not old_ok or old ~= nil then
+        return nil, "Selected sector already has a color or cannot be read; choose another sector"
+    end
+    local made, timer = pcall(make_timer)
+    if not made or not timer then return nil, "Could not create test cleanup timer" end
+    local record = {root = map.root, widget = w, key = key, timer = timer}
+    active = record
+    local armed, result = pcall(function()
+        return timer:SetTimeout(30000, function()
+            if active ~= record then return end
+            record.timer = nil
+            local ok, message = probe.Clear()
+            notify(ok, message)
+        end)
+    end)
+    if not armed or result == false or active ~= record then
+        if active == record then active = nil end
+        pcall(function() timer:Kill() end)
+        return nil, "Could not arm test cleanup timer"
+    end
+    -- Revalidate the live map before modifying it.
+    local now = locate()
+    if not now or now.root ~= map.root or now.widget ~= w then
+        active = nil
+        pcall(function() timer:Kill() end)
+        return nil, "Map changed before test"
+    end
+    local before_ok, before = attribute(w, key)
+    if not before_ok or before ~= nil then
+        active = nil
+        pcall(function() timer:Kill() end)
+        return nil, "Selected sector color changed before test"
+    end
+    local written = pcall(function() w[key] = test_color end)
+    local verified, value = attribute(w, key)
+    if not written or not verified or (value ~= nil and not owns_color(value)) then
+        local cleared, message = probe.Clear()
+        return nil, cleared and "Color write not confirmed: " .. key or message
+    end
+    -- The COLOR attribute may be write-only; the screenshot is the
+    -- evidence of actual drawing, even if the assignment returned.
+    return true, "Temporary magenta test: " .. key
+        .. (value == nil and " (readback nil; check map)" or " (readback confirmed)")
+        .. "; clears after 30 seconds"
+end
+
+return probe

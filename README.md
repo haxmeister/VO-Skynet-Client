@@ -53,6 +53,7 @@ To test live communication, start the updated local SkyNet server
 | `/skynet test faction` | Shows the native player faction colors and current character guild tag. |
 | `/skynet test intelligence` | Inspects native HUD and navigation-map anchors without changing them. |
 | `/skynet test navmap` | Inspects the confirmed navigation map and its attribute names. |
+| `/skynet test navmap color\|clear` | Tests a temporary color on one selected sector, or clears the test. |
 | `/skynet account set <username> <password>` | Saves game credentials for the current server. |
 | `/skynet account clear` | Clears saved game credentials and turns off automatic login. |
 | `/skynet account auto [on/off]` | Shows or saves the automatic login preference. |

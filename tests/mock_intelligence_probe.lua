@@ -154,6 +154,93 @@ commands.skynet("skynet", {"test", "navmap"})
 output = table.concat(messages, "\n")
 assert(output:find("Attributes: MAPMODE, SYSTEMID, VISIBLE", 1, true))
 assert(not output:find("Private", 1, true))
+
+-- Explicit one-sector color test. The simulator allows only the
+-- known COLOR key; ordinary map attributes remain read-only.
+local paints, test_timers, paint_mode, actual_color = {}, {}, "readable", nil
+local map_fields = attrs[native_map]
+debug.setmetatable(native_map, {
+    __index = function(_, key)
+        if key == "COLOR4713" or key == "color4713" then
+            if paint_mode == "writeonly" then return nil end
+            return actual_color
+        end
+        return map_fields[key]
+    end,
+    __newindex = function(_, key, value)
+        assert(key == "COLOR4713" and (value == "255 0 255" or value == nil))
+        paints[#paints+1] = value or "nil"
+        actual_color = value
+    end,
+})
+local timer_failure = false
+env.Timer = function()
+    local timer = {}
+    function timer:SetTimeout(ms, fn)
+        assert(ms == 30000)
+        if timer_failure then return false end
+        self.callback = fn
+    end
+    function timer:Kill() self.killed = true end
+    test_timers[#test_timers+1] = timer
+    return timer
+end
+local function color_command(action)
+    messages = {}
+    commands.skynet("skynet", {"test", "navmap", action})
+    return table.concat(messages, "\n")
+end
+assert(color_command("color"):find("readback confirmed", 1, true))
+assert(actual_color == "255 0 255" and #paints == 1)
+assert(color_command("color"):find("Clear the active test", 1, true))
+assert(#paints == 1)
+local first_timer = test_timers[#test_timers]
+assert(color_command("clear"):find("Test color cleared", 1, true))
+assert(actual_color == nil and #paints == 2 and first_timer.killed)
+first_timer.callback()
+assert(#paints == 2) -- stale callback cannot change a new color
+
+-- No overwriting an existing readable color.
+actual_color = "20 40 60"
+assert(color_command("color"):find("already has a color", 1, true))
+assert(actual_color == "20 40 60" and #paints == 2)
+actual_color = nil
+timer_failure = true
+assert(color_command("color"):find("Could not arm", 1, true))
+assert(actual_color == nil and #paints == 2)
+timer_failure = false
+
+-- No getter after a write: visual proof is needed, but the timer
+-- still attempts to restore the initial nil state.
+paint_mode = "writeonly"
+assert(color_command("color"):find("readback nil; check map", 1, true))
+assert(actual_color == "255 0 255" and #paints == 3)
+test_timers[#test_timers].callback()
+assert(actual_color == nil and #paints == 4)
+paint_mode = "readable"
+
+-- Don't clear a color another plugin installed during our test.
+assert(color_command("color"):find("readback confirmed", 1, true))
+actual_color = "1 2 3"
+test_timers[#test_timers].callback()
+assert(actual_color == "1 2 3" and #paints == 5)
+actual_color = nil
+
+-- Revalidate the native chain on timeout. If the game rebuilt its
+-- map, do not dereference or restore the discarded handle.
+assert(color_command("color"):find("readback confirmed", 1, true))
+env.PDAShipNavigationTab = nil
+test_timers[#test_timers].callback()
+assert(#paints == 6)
+env.PDAShipNavigationTab = nav_root
+actual_color = nil
+
+-- The universe may use small item IDs: refuse the ambiguous range.
+map_fields.CLICKEDID = 19
+assert(color_command("color"):find("Select a sector", 1, true))
+assert(#paints == 6)
+map_fields.CLICKEDID = 4713
+assert(writes == 0 and #sockets == 0)
 -- Incorrect native parent rejects the map before any attribute call.
 api.GetAttributes = function() attribute_calls = attribute_calls+1 end
 attrs[native_map].parent = nil
