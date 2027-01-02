@@ -454,6 +454,15 @@ while the later screenshot showed Dau, so it cannot be
 trusted to name a visible sector. Both indexed color
 attributes returned nil.
 
+VO's [August 2019 release notes](https://www.vendetta-online.com/newsletter/08.2019/newsletter.08.2019.html)
+describe native sector note colors. The shared table may offer a
+cleaner way to display data, but its current structure and redraw
+behavior are not yet known. Use `/skynet test navmap notes 4765`
+before and after manually setting a native color on Dau M-10.
+The probe reads the matching system and sector records, reporting
+types, field names and recognized color values rather than note
+text. It does not load, save or change notes.
+
 Select an uncolored sector on the system map and run
 `/skynet test navmap color <sector-id>`. For example,
 `/skynet test navmap color 4765` tries one temporary magenta

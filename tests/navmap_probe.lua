@@ -137,6 +137,103 @@ function probe.Run(emit)
     end
 end
 
+-- Compare the shared, native notes record with the current widget.
+-- This is read-only: do not load/save notes or print free-form text.
+function probe.Notes(emit, explicit_id)
+    local sector = id(explicit_id)
+    if not sector or sector > 8448 then return nil, "Use a sector ID from 1 to 8448" end
+    local system = math.floor((sector - 1) / 256) + 1
+    local function line(value) emit("Map notes: " .. value) end
+    local function scalar(value, color)
+        local kind = type(value)
+        if kind == "string" then
+            if color and #value <= 32 and (value:match("^%d+%s+%d+%s+%d+$")
+                or value:match("^#?%x%x%x%x%x%x$")) then return value end
+            return "string (" .. #value .. " bytes)"
+        elseif color and kind == "number" and value >= 0 and value <= 16777215
+            and value == math.floor(value) then return tostring(value) end
+        return kind
+    end
+    local function key_name(key)
+        if type(key) == "number" and id(key) then return string.format("%.0f", key) end
+        if type(key) == "string" and #key <= 32 and key:match("^[%w_]+$") then return key end
+    end
+    local function color_field(key)
+        local name = string.lower(key)
+        return name:find("color", 1, true) or name:find("colour", 1, true)
+            or name == "rgb" or name == "r" or name == "g" or name == "b"
+    end
+    local function selected(t, key)
+        if type(t) ~= "table" then return nil end
+        return get(function() return t[key] end) or get(function() return t[tostring(key)] end)
+    end
+    local function record(label, value, color)
+        line(label .. ": " .. scalar(value, color))
+        if type(value) ~= "table" then return end
+        local list, n = {}, 0
+        for key, child in pairs(value) do
+            n = n + 1
+            if n > 24 then break end
+            local name = key_name(key)
+            if name then list[#list+1] = name .. "=" .. scalar(child, color or color_field(name)) end
+        end
+        table.sort(list)
+        if #list > 0 then line(label .. " fields: " .. table.concat(list, ", ")) end
+    end
+    line("System " .. system .. "; sector " .. sector)
+    local notes = get(function() return SystemNotes end)
+    line("SystemNotes: " .. type(notes))
+    if type(notes) == "table" then
+        local keys, count = {}, 0
+        for key in pairs(notes) do
+            count = count + 1
+            if count > 24 then break end
+            local name = key_name(key)
+            if name then keys[#keys+1] = name end
+        end
+        table.sort(keys)
+        line("SystemNotes keys: " .. (#keys > 0 and table.concat(keys, ", ") or "none"))
+        local direct = selected(notes, sector)
+        if direct ~= nil then record("SystemNotes[" .. sector .. "]", direct, false) end
+    end
+    for _, system_key in ipairs({system, system-1}) do
+        local entry = selected(notes, system_key)
+        local label = "SystemNotes[" .. system_key .. "]"
+        if system_key == system or entry ~= nil then
+            line(label .. ": " .. type(entry))
+            if type(entry) == "table" then
+                record(label .. "[" .. sector .. "]", selected(entry, sector), false)
+                local n, fields = 0, 0
+                for key, child in pairs(entry) do
+                    n = n + 1
+                    if n > 300 then line("System fields limited to 300 entries"); break end
+                    if type(key) == "string" and key:match("^[%a_][%w_]*$") and #key <= 32 then
+                        fields = fields + 1
+                        if fields > 12 then line("Named system fields limited to 12"); break end
+                        local name = label .. "." .. key
+                        line(name .. ": " .. scalar(child, color_field(key)))
+                        if type(child) == "table" then
+                            record(name .. "[" .. sector .. "]", selected(child, sector), color_field(key))
+                        end
+                    end
+                end
+            end
+        end
+    end
+    local map = locate(true)
+    if map then
+        local key = "COLOR" .. sector
+        local ok, value = attribute(map.widget, key)
+        line(map.layout .. " PDA " .. key .. ": " .. (ok and scalar(value, true) or "unavailable"))
+    else
+        line("No current navigation widget")
+    end
+    line("PDA roots: ship=" .. type(get(function() return PDAShipNavigationTab end))
+        .. ", station=" .. type(get(function() return StationPDAShipNavigationTab end))
+        .. ", capship=" .. type(get(function() return CapShipPDAShipNavigationTab end)))
+    return true
+end
+
 -- One brief manual color test. Magenta is only a diagnostic, not a
 -- proposed intelligence color. Nothing is written to settings or notes.
 local active

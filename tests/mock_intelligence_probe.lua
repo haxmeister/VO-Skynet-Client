@@ -249,6 +249,18 @@ assert(color_command("color", "invalid"):find("Use a sector ID", 1, true))
 assert(color_command("clear", "4713"):find("Usage:", 1, true))
 assert(#paints == 8)
 map_fields.CLICKEDID = 4713
+-- Read only the shape of a selected native note and recognized colors.
+env.SystemNotes = {[19] = {name="Private system", [4713]={note="Private note", color="12 34 56"},
+    colors={[4713]="1 2 3", [4714]="4 5 6"}, [4714]="Private other sector"}}
+messages = {}
+commands.skynet("skynet", {"test", "navmap", "notes", "4713"})
+output = table.concat(messages, "\n")
+assert(output:find("SystemNotes[19][4713] fields: color=12 34 56, note=string (12 bytes)",1,true))
+assert(output:find("SystemNotes[19].colors[4713]: 1 2 3",1,true))
+assert(not output:find("Private",1,true) and not output:find("4 5 6",1,true))
+assert(output:find("ship PDA COLOR4713: nil",1,true))
+assert(env.SystemNotes[19][4713].note == "Private note" and #paints == 8 and writes == 0 and #sockets == 0)
+assert(color_command("notes", "invalid"):find("Use a sector ID",1,true))
 assert(writes == 0 and #sockets == 0)
 -- Incorrect native parent rejects the map before any attribute call.
 api.GetAttributes = function() attribute_calls = attribute_calls+1 end
