@@ -61,7 +61,7 @@ To test live communication, start the updated local SkyNet server
 | `/skynet presence` | Lists online alliance characters and their sectors. |
 | `/skynet presence refresh` | Requests a fresh live roster. |
 | `/skynet presence hud [on\|off\|toggle\|status]` | Controls the flight HUD presence panel. |
-| `/skynet scans [status/probe]` | Checks automatic asteroid scan capture; probe shows the last mineral scan text and IDs. |
+| `/skynet scans [status/probe]` | Checks automatic asteroid scan capture; probe shows the last scan event text and IDs. |
 | `/skynet sightings` | Lists recent alliance sightings. |
 | `/skynet sightings hud [on\|off\|toggle\|status]` | Controls the player sightings HUD panel. |
 | `/skynet sightings refresh` | Checks sighting permissions again and clears the local sighting cache. |
@@ -369,7 +369,9 @@ with your normal in-game scanner. The core listens for VO's
 ID to Skynet. You do not need a PDA plugin or another command to submit
 the scan.
 
-- Temperature-only, cargo, failed, and unrecognized scans are ignored.
+- Mineral scans work with or without a temperature reading. Temperature-only,
+  cargo, failed, and unrecognized scans are ignored. Temperature is not
+  sent to the server.
 - The scan event and current radar selection must agree on the target.
 - Repeated scans of the same rock with the same ores are not sent again
   just because the temperature changed.
@@ -388,9 +390,10 @@ the scan.
 A successful server reply prints the collection, sector and object ID.
 Use `/skynet scans` to see the queue and latest capture status. If a real
 mineral scan is not accepted, run `/skynet scans probe` and share the
-output. It shows the captured text and both sets of IDs without sending
-a new scan. The scan text format is based on the old Flyboy and Skynet2
-plugins and still needs a live VO check.
+output. It shows the latest scan event, including rejected events, and both
+sets of IDs when available, without sending a new scan. The scan text
+format is based on the old Flyboy and Skynet2 plugins and the mineral
+scanner display. In-game submission still needs a live check.
 
 ### Alliance standings and warranties
 

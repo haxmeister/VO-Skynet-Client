@@ -17,14 +17,15 @@ function scan.Parse(text)
     if type(text) ~= "string" or #text > 4096 then return nil, "Invalid scan text" end
     -- Ignore native color escapes, not arbitrary unknown lines.
     text = string.gsub(text, "\127%x%x%x%x%x%x", "")
-    if not string.find(text, "Temperature", 1, true) then return nil, "Not a mineral scan" end
+    if not string.find(text, "Minerals", 1, true) then return nil, "Not a mineral scan" end
+    -- A regular mineral scanner may omit the temperature line entirely.
     local ores, temperature, minerals, positive = {}, false, false, false
     for line in string.gmatch(text .. "\n", "([^\n]*)\n") do
         line = string.match(line, "^%s*(.-)%s*$")
         if line ~= "" then
             if not temperature and not minerals and string.match(line, "^Temperature:%s*%d+%.?%d*%s*K$") then
                 temperature = true
-            elseif temperature and not minerals and (line == "Minerals:" or line == "Minerals") then
+            elseif not minerals and (line == "Minerals:" or line == "Minerals") then
                 minerals = true
             elseif minerals then
                 local name, value = string.match(line, "^(%a+)%s+Ore%s*:%s*(%d+%.?%d*)%s*%%$")
@@ -40,7 +41,7 @@ function scan.Parse(text)
             end
         end
     end
-    if not temperature or not minerals or not positive then return nil, "No complete ore scan" end
+    if not minerals or not positive then return nil, "No complete ore scan" end
     -- Do not round, normalize, or invent zeroes for absent ores.
     local parts = {}
     for _, name in ipairs(names) do

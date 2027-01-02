@@ -593,9 +593,9 @@ of the preference. Neither normal display prints a numeric VO ID.
 
 The core captures `TARGET_SCANNED` directly in VO. It verifies the
 event's node and object IDs against the current radar selection and
-reads the sector during that callback. Successful mineral text is turned
-into the complete set of known ore names and numeric percentages;
-missing ores are omitted. The format is based on the old Flyboy and
+reads the sector during that callback. Mineral scans work with or without
+a temperature line. Only ore names and numeric percentages are sent;
+missing ores and temperature are omitted. The format is based on the old Flyboy and
 Skynet2 plugins and still needs live confirmation.
 
 The scanner sends only `action: "asteroid.scan"`, `sector`,

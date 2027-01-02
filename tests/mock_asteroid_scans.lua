@@ -1,6 +1,10 @@
 -- Exercise native capture, real framed requests, and the login-scoped queue.
 local parser = dofile("Skynet/asteroid_scan.lua")
 local text = "Temperature: 10.0 K\nMinerals:\nFerric Ore: 85.5%\nAquean Ore: 14.5%\n"
+local mineral_only = "Minerals:\nSilicate Ore: 100.0%\n"
+local plain = assert(parser.Parse(mineral_only))
+assert(plain.Silicate == 100 and plain.Ferric == nil)
+assert(parser.Parse("Minerals:\nFerric Ore: 100%\n").Ferric == 100)
 local ores = assert(parser.Parse(text))
 assert(ores.Ferric == 85.5 and ores.Aquean == 14.5 and ores.Carbonic == nil)
 assert(parser.Parse("\127FFFFFF" .. text:gsub("\n", "\r\n")))
@@ -11,9 +15,10 @@ for _, bad in ipairs({
     text .. "Unknown Ore: 1%\n", text .. "Silicate Ore: 101%\n",
     text .. "Silicate Ore: -1%\n", text .. "Silicate Ore: 1\n",
     "Temperature: 10 K\nMinerals:\nFerric Ore: 0%\n",
-    "Minerals:\nFerric Ore: 100%\n", text .. "Object too far\n",
+    "Minerals:\n", "Minerals:\nSilicate Ore: 0%\n", mineral_only .. "Cargo\n", text .. "Object too far\n",
 }) do assert(not parser.Parse(bad), bad) end
 assert(parser.Capture(text, 2, 42, 5597, 2, 42))
+assert(parser.Capture(mineral_only, 2, 42, 5597, 2, 42))
 assert(not parser.Capture(text, 2, 42, 5597, 3, 42))
 assert(not parser.Capture(text, 2, 42, 5597, 2, 43))
 assert(not parser.Capture(text, 2, 0, 5597, 2, 0))
@@ -154,6 +159,21 @@ capture(44); quiet()
 assert(table.concat(messages, "\n"):find("Asteroid scan saved (public)", 1, true))
 assert(table.concat(messages, "\n"):find("Alliance asteroid write permission required", 1, true))
 assert(table.concat(messages, "\n"):find("Asteroid scan saved (alliance)", 1, true))
+
+-- The basic mineral scanner shown in the live game has no temperature
+-- line. Its capture must send the exact ore map, and not repeat the write.
+capture(70, mineral_only)
+local mineral_request = next_message("asteroid.scan")
+assert(mineral_request.sector == 5597 and mineral_request.object_id == 70)
+assert(mineral_request.ores.Silicate == 100 and mineral_request.ores.Ferric == nil)
+ack(70, 5597, "public")
+capture(70, mineral_only)
+quiet()
+event("Cargo Hold Empty", 2, 71)
+quiet()
+commands.skynet("skynet", {"scans", "probe"})
+assert(table.concat(messages, "\n"):find("Not a mineral scan", 1, true))
+assert(table.concat(messages, "\n"):find("Scan text: Cargo Hold Empty", 1, true))
 
 -- The database must never receive a format or target we couldn't confirm.
 capture(45, text .. "Unknown Ore: 10%\n")

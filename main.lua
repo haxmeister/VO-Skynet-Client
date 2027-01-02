@@ -870,7 +870,7 @@ local function scans_command(args)
     end
     local status = session.GetAsteroidScanStatus()
     report("Asteroid scans: " .. status.queued .. " queued, " .. (status.pending and "one pending" or "none pending"))
-    if not last_scan then report("No mineral scan captured yet"); return end
+    if not last_scan then report("No TARGET_SCANNED event received yet"); return end
     report("Last scan capture: " .. last_scan.reason)
     if mode == "probe" then
         report("Scan event: node " .. tostring(last_scan.node) .. ", object " .. tostring(last_scan.object)
@@ -1191,9 +1191,27 @@ if session then
         if sightings_hud and not unloading then pcall(sightings_hud.StateChanged) end
     end
     function lifecycle:TARGET_SCANNED(_, text, node, object)
-        if unloading or not in_game or scan_transition or not already_in_game()
-            or type(text) ~= "string" or #text > 4096
-            or not string.find(text, "Temperature", 1, true) then return end
+        if unloading then return end
+        -- Keep the most recent event for the local probe, even if it is
+        -- rejected before parsing. This distinguishes a missing event
+        -- from an unexpected payload or a sector transition.
+        local previous_reason = last_scan and last_scan.reason
+        last_scan = {text = type(text) == "string" and string.sub(text, 1, 4096)
+            or "(" .. type(text) .. ")", node = node, object = object}
+        if not in_game or not already_in_game() then
+            last_scan.reason = "Not in game"; return
+        end
+        if scan_transition then
+            last_scan.reason = "Sector transition in progress"; return
+        end
+        if type(text) ~= "string" or #text > 4096 then
+            last_scan.reason = "Invalid scan text"; return
+        end
+        -- Only mineral events can report asteroids. Cargo and other
+        -- scans stay local and do not even require a radar lookup.
+        if not string.find(text, "Minerals", 1, true) then
+            last_scan.reason = "Not a mineral scan"; return
+        end
         -- All VO getters run during the event; never look up the target
         -- later when an RPC finishes or a timer fires.
         local read, sector, selected_node, selected_object = pcall(function()
@@ -1201,9 +1219,8 @@ if session then
             local radar_node, radar_object = radar.GetRadarSelectionID()
             return current_sector, radar_node, radar_object
         end)
-        local previous_reason = last_scan and last_scan.reason
-        last_scan = {text = text, node = node, object = object, sector = read and sector or nil,
-            radar_node = selected_node, radar_object = selected_object}
+        last_scan.sector = read and sector or nil
+        last_scan.radar_node, last_scan.radar_object = selected_node, selected_object
         if not read then last_scan.reason = "Radar or sector unavailable"; return end
         local message, signature = asteroid_scan.Capture(text, node, object, sector, selected_node, selected_object)
         if not message then last_scan.reason = signature; return end
