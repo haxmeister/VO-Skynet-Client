@@ -870,6 +870,14 @@ local function scans_command(args)
     end
     local status = session.GetAsteroidScanStatus()
     report("Asteroid scans: " .. status.queued .. " queued, " .. (status.pending and "one pending" or "none pending"))
+    local last = status.last_result
+    if last then
+        report("Last scan result: " .. last.state .. (last.scope and " (" .. last.scope .. ")" or "")
+            .. ", sector " .. tostring(last.sector) .. ", object " .. tostring(last.object_id)
+            .. (last.reason and " - " .. last.reason or ""))
+    else
+        report("No asteroid scan result in this login yet")
+    end
     if not last_scan then report("No TARGET_SCANNED event received yet"); return end
     report("Last scan capture: " .. last_scan.reason)
     if mode == "probe" then

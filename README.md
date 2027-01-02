@@ -388,7 +388,9 @@ the scan.
   server-side actions.
 
 A successful server reply prints the collection, sector and object ID.
-Use `/skynet scans` to see the queue and latest capture status. If a real
+Use `/skynet scans` to see the queue, latest capture, and last server
+result for this login. A duplicate capture does not prove the first
+submission was saved; check the server result. If a real
 mineral scan is not accepted, run `/skynet scans probe` and share the
 output. It shows the latest scan event, including rejected events, and both
 sets of IDs when available, without sending a new scan. The scan text

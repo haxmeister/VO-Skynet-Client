@@ -615,6 +615,8 @@ Listen for the existing `SKYNET_CLIENT_REQUEST_RESULT` event with
 `action == "asteroid.scan"` for the server's confirmation or error.
 `SKYNET_CLIENT_ASTEROID_SCAN_ERROR` has a `reason` when queued scans
 cannot be sent or must be dropped. The result is not a local cache.
+The `/skynet scans` command shows the last matched result separately
+from capture status. It clears on logout or a new login.
 No PDA interface or asteroid search UI is included.
 
 ### General requests

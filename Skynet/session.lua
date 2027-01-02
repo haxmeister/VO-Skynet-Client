@@ -398,8 +398,11 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
 
     function session.GetAsteroidScanStatus()
         local attempt = active
+        local last = attempt and attempt.scan_result
         return {queued = attempt and #attempt.scan_queue or 0,
-            pending = attempt and attempt.pending[scan_reply] ~= nil or false}
+            pending = attempt and attempt.pending[scan_reply] ~= nil or false,
+            last_result = last and {state = last.state, sector = last.sector,
+                object_id = last.object_id, scope = last.scope, reason = last.reason} or nil}
     end
 
     local function result(attempt, request, received, message, reason)
@@ -412,6 +415,20 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
             elseif message.ok ~= 0 and message.ok ~= false then
                 received, message, reason = false, nil, "Invalid asteroid scan reply"
             end
+        end
+        if request.action == scan_action then
+            -- Store a scalar snapshot of the matched result. Capture status
+            -- may already say "duplicate" even if the original write failed.
+            local last = {sector = request.scan_sector, object_id = request.scan_object}
+            if received and (message.ok == 1 or message.ok == true) then
+                last.state, last.scope = "saved", message.scope
+            elseif received then
+                last.state = "rejected"
+                last.reason = type(message.error) == "string" and message.error or "Server rejected scan"
+            else
+                last.state, last.reason = "unconfirmed", reason or "No valid reply"
+            end
+            attempt.scan_result = last
         end
         -- Presence results belong to the login that requested them. The
         -- server may finish authorizing a list after logout or a new login.
@@ -517,6 +534,7 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
                 name = character.name, vo_character_id = character.vo_character_id})
             attempt.account_state = "logged_in"
             clear_scans(attempt)
+            attempt.scan_result = nil
             -- The server starts each new game login with an unknown sector.
             attempt.presence = {reported = json_null}
             attempt.presence_supported = (message.presence_live == 1 or message.presence_live == true)
@@ -529,6 +547,7 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
             attempt.presence = nil
             attempt.live_presence, attempt.presence_supported, attempt.presence_wanted = nil, nil, false
             attempt.account_state, attempt.player, attempt.character = "logged_out", nil, nil
+            attempt.scan_result = nil
             return true, "logout complete"
         else
             attempt.account_state = "logged_in"
@@ -921,6 +940,8 @@ return function(Transport, make_timer, emit, settings, new_standings, json_null,
                 local id, err = request_message(message, scan_reply)
                 if id then return end
                 if active ~= attempt or attempt.account_state ~= "logged_in" then return end
+                attempt.scan_result = {state = "not sent", sector = message.sector,
+                    object_id = message.object_id, reason = err or "Could not send scan"}
                 clear_scans(attempt, "send failed")
                 notify("ASTEROID_SCAN_ERROR", {reason = err or "Could not send scan"})
             end
