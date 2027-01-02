@@ -402,22 +402,19 @@ widgets, read note text, read chat text, or send server requests.
 It does not require a Skynet login. Possible hooks from the API
 docs are research leads until verified in the game.
 
-If the game log does not include the output, add a view name
-to save the capture using VO's own configuration store:
+The live flight probe on January 1, 2027 confirmed the native
+map at `PDAShipNavigationTab[1][1][1][1]`, with widget type
+`navmap`; its parents were zbox, hbox, frame and hbox.
+`SystemNotes` was a table with no entries, so its behavior
+remains unverified.
 
-- `/skynet test intelligence flight`
-- `/skynet test intelligence system`
-- `/skynet test intelligence universe`
-- `/skynet test intelligence station`
-
-Each named capture overwrites that view's diagnostic snapshot in
-the `skynet_intelligence_probe` section. A success message means
-the values were read back from VO. The view name is a label you
-choose; it does not switch the game's map. Each view has a count
-and numbered chunks. On Linux, close VO to save its configuration,
-then extract only the keys beginning with `skynet_intel_` from
-the game's `config.ini`. Do not share the entire file because it
-may contain saved credentials.
+Use `/skynet test navmap` while viewing the system map and
+again while viewing the universe map. It prints a shorter
+survey of the confirmed widget: visibility, available attribute
+names, and selected types or safe map-mode values. It verifies
+the parent chain before inspecting the map. It does not change
+attributes or invoke map callbacks, and it does not save
+diagnostic data to the configuration file.
 
 ### Alliance standings and warranties
 

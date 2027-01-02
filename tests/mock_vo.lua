@@ -129,11 +129,11 @@ assert(messages[#messages] == orange .. red .. " Unknown command. Use /skynet he
 command("connect", "extra")
 assert(messages[#messages] == orange .. red .. " Usage: /skynet connect" .. white)
 command("test")
-assert(messages[#messages] == orange .. red .. " Usage: /skynet test [json | framing | target | faction | intelligence]" .. white)
+assert(messages[#messages] == orange .. red .. " Usage: /skynet test [json | framing | target | faction | intelligence | navmap]" .. white)
 command("test", "unknown")
-assert(messages[#messages] == orange .. red .. " Usage: /skynet test [json | framing | target | faction | intelligence]" .. white)
+assert(messages[#messages] == orange .. red .. " Usage: /skynet test [json | framing | target | faction | intelligence | navmap]" .. white)
 command("test", "json", "extra")
-assert(messages[#messages] == orange .. red .. " Usage: /skynet test [json | framing | target | faction | intelligence]" .. white)
+assert(messages[#messages] == orange .. red .. " Usage: /skynet test [json | framing | target | faction | intelligence | navmap]" .. white)
 
 -- The target probe must be usable without a Skynet connection, and must
 -- never claim agreement for incomplete or conflicting VO lookups.

@@ -13,7 +13,7 @@ local probe_ok, probe = pcall(dofile, "tests/json_probe.lua")
 local frame_ok, framer = pcall(dofile, "Skynet/u32be.lua")
 local frame_probe_ok, frame_probe = pcall(dofile, "tests/frame_probe.lua")
 local intel_probe_ok, intel_probe = pcall(dofile, "tests/intelligence_probe.lua")
-local intel_capture_ok, intel_capture = pcall(dofile, "tests/intelligence_capture.lua")
+local navmap_probe_ok, navmap_probe = pcall(dofile, "tests/navmap_probe.lua")
 local transport_ok, transport = pcall(function()
     if not tcp_ok or not json_ok or not frame_ok then
         error("dependency load failed")
@@ -461,37 +461,31 @@ local function inspect_target(verbose, quiet)
     target_error(verbose and "Target ID agreement: NOT CONFIRMED" or "Target ID could not be confirmed; try again")
 end
 
-local function run_intelligence_probe(view)
+local function run_intelligence_probe()
     if not in_game or unloading then report_error("Enter the game first"); return end
     if not intel_probe_ok or type(intel_probe) ~= "function" then
         report_error("Intelligence probe unavailable")
         return
     end
-    if view and (not intel_capture_ok or type(intel_capture) ~= "function") then
-        report_error("Intelligence capture unavailable")
-        return
-    end
     -- The game may accept log_print without actually writing a log.
     -- Use the same visible output as the other manual SkyNet probes.
     report("Intelligence probe started")
-    local lines = {}
-    local function emit_line(line)
-        if view then lines[#lines+1] = line else report(line) end
+    local ran = pcall(intel_probe, report)
+    if ran then
+        report("Intelligence probe complete")
+    else
+        report_error("Intelligence probe failed")
     end
-    local ran = pcall(intel_probe, emit_line)
-    if not ran then report_error("Intelligence probe failed"); return end
-    if view then
-        local chunks, reason = intel_capture(view, lines,
-            function(section, key, default) return gkini.ReadString(section, key, default) end,
-            function(section, key, value) return gkini.WriteString(section, key, value) end)
-        if not chunks then
-            report_error("Intelligence capture failed: " .. reason)
-            for _, line in ipairs(lines) do report(line) end
-            return
-        end
-        report("Intelligence capture saved: " .. view .. " (" .. tostring(chunks) .. " chunks)")
+end
+
+local function run_navmap_probe()
+    if not in_game or unloading then report_error("Enter the game first"); return end
+    if not navmap_probe_ok or type(navmap_probe) ~= "function" then
+        report_error("Navmap probe unavailable"); return
     end
-    report("Intelligence probe complete")
+    report("Navmap probe started")
+    local ran = pcall(navmap_probe, report)
+    if ran then report("Navmap probe complete") else report_error("Navmap probe failed") end
 end
 
 local function run_target_probe()
@@ -904,7 +898,8 @@ local function help()
     report("/skynet test framing - Test message framing")
     report("/skynet test target - Compare the current target's VO character IDs")
     report("/skynet test faction - Check native faction colors and guild tag")
-    report("/skynet test intelligence [flight | system | universe | station] - Inspect or save map anchors")
+    report("/skynet test intelligence - Inspect native HUD and map anchors")
+    report("/skynet test navmap - Inspect the confirmed native navigation map")
     report("/skynet chat public <message> - Send to Skynet public chat")
     report("/skynet chat alliance <message> - Send to Skynet alliance chat")
     report("/say_public and /say_alliance - Open native flight chat prompts")
@@ -917,7 +912,7 @@ local commands = {
     ping = ping, help = help,
 }
 local tests = {json = run_probe, framing = run_frame_probe, target = run_target_probe,
-    faction = run_faction_probe, intelligence = run_intelligence_probe}
+    faction = run_faction_probe, intelligence = run_intelligence_probe, navmap = run_navmap_probe}
 
 -- VO calls command handlers with the command name and a table of words.
 -- Keep the command name separate from its subcommands and arguments.
@@ -961,17 +956,8 @@ RegisterUserCommand("skynet", function(_, args)
     end
     if name == "test" then
         local test = args[2] and tests[string.lower(args[2])]
-        if test == run_intelligence_probe and args[3] ~= nil then
-            local view = string.lower(args[3])
-            if args[4] or (view ~= "flight" and view ~= "system" and view ~= "universe" and view ~= "station") then
-                report_error("Usage: /skynet test intelligence [flight | system | universe | station]")
-                return
-            end
-            test(view)
-            return
-        end
         if not test or args[3] ~= nil then
-            report_error("Usage: /skynet test [json | framing | target | faction | intelligence]")
+            report_error("Usage: /skynet test [json | framing | target | faction | intelligence | navmap]")
             return
         end
         test()
