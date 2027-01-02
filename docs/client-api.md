@@ -344,6 +344,26 @@ The generic `Request` API cannot send presence actions
 or reserve presence reply or event actions. Reporting location
 remains owned by the core, not UI plugins.
 
+#### Native presence map
+
+The optional native adapter reads `GetPresence()` on presence and
+account events, using only a ready roster. It skips the local Skynet
+character ID and unknown sectors, and combines members in the same
+sector into one cyan `COLOR<sector ID>` attribute. It does not use
+the clicked map item or add system notes. The adapter accepts sector
+IDs 1 through 8448 and at most 256 distinct sectors; larger sets are
+hidden rather than partially drawn.
+
+It checks the verified native ship PDA map every 500 ms only while
+there are colors to draw or remove. No timer reads the roster or
+sends network requests. It does not overwrite an existing color,
+and only clears its own matching colors. Rebuilt handles are
+checked before use; cleanup on a replaced map is deferred until the
+same handle is current again. The experimental adapter is off by
+default. Its commands are `/skynet presence map on`, `off`,
+`status` and `refresh`; the last command uses only the local cache.
+No new server protocol or public Lua API is needed.
+
 ### Alliance sightings
 
 Sightings are separate from live alliance presence. On a server that

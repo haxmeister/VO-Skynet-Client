@@ -63,6 +63,7 @@ To test live communication, start the updated local SkyNet server
 | `/skynet settings refresh` | Requests fresh plugin settings from the server. |
 | `/skynet presence` | Lists online alliance characters and their sectors. |
 | `/skynet presence refresh` | Requests a fresh live roster. |
+| `/skynet presence map [on\|off\|status\|refresh]` | Controls native alliance map markers. |
 | `/skynet sightings` | Lists recent alliance sightings. |
 | `/skynet sightings refresh` | Checks sighting permissions again and clears the local sighting cache. |
 | `/skynet sightings probe` | Lists confirmed local player contacts without reporting them. |
@@ -298,6 +299,26 @@ Your own location is reported even if you are not in an alliance.
 Only members of your current alliance with permission can read it.
 Logout, disconnect and closing VO remove your session's presence
 from the server. No location reports or lists are saved by the client.
+
+#### Native map markers (experimental)
+
+Use `/skynet presence map on` to show live alliance members on the
+native ship PDA's system map. Each occupied sector gets a cyan color,
+even if several members are there. Your own character is not marked.
+Existing game and plugin colors are left alone.
+
+Markers follow the live roster as members move, leave, or lose access.
+Closing the map does not require a new server request. A small local
+timer checks for a reopened or rebuilt map while markers are needed.
+The adapter does not save markers or poll the server.
+
+Use `/skynet presence map status` to see the current state, or
+`/skynet presence map refresh` to redraw from the local roster.
+Use `/skynet presence map off` to remove Skynet's colors. The map
+starts disabled each time the interface loads. This first version
+uses the verified ship PDA layout; station and other map layouts,
+and universe-level markers, have not been verified. Sightings are
+not shown on the map.
 
 ### Alliance sightings
 

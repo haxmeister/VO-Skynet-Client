@@ -98,7 +98,7 @@ if account_warning then report_error(account_warning) end
 -- A persistent development session. Saved login is opt-in; no retry loop.
 -- All modules are loaded during initialization.
 local session, maybe_auto_login, target_notice, native_chat, native_charinfo, refresh_presence, sighting_observer
-local login_attempted
+local login_attempted, native_presence_map
 local in_game, auto_attempted, unloading, initialized = false, false, false, false
 
 -- These preferences control the native chat window, not delivery to UI
@@ -246,6 +246,12 @@ local function emit(name, data)
     if native_charinfo and ((name == "SKYNET_CLIENT_STATE" and data.state == "disconnected")
         or (name == "SKYNET_CLIENT_ACCOUNT" and (data.state == "logging_out" or data.state == "logged_out"))) then
         pcall(native_charinfo.Reset)
+    end
+    if native_presence_map and (name == "SKYNET_CLIENT_PRESENCE"
+        or name == "SKYNET_CLIENT_ACCOUNT"
+        or (name == "SKYNET_CLIENT_STATE" and data.state == "disconnected")) then
+        local updated = pcall(native_presence_map.StateChanged)
+        if not updated then report_error("Native presence map update failed") end
     end
     local connected = name == "SKYNET_CLIENT_STATE" and data.state == "connected"
     local ok = pcall(function() ProcessEvent(name, data) end)
@@ -829,11 +835,26 @@ end
 local function presence_command(args)
     if not ready() then return end
     if args[2] then
-        if string.lower(args[2]) == "refresh" and not args[3] then
+        if string.lower(args[2]) == "map" then
+            if not native_presence_map then report_error("Native presence map unavailable"); return end
+            local option = args[3] and string.lower(args[3]) or "status"
+            local methods = {on = native_presence_map.Enable, off = native_presence_map.Disable,
+                refresh = native_presence_map.Refresh}
+            if args[4] or (option ~= "status" and not methods[option]) then
+                report_error("Usage: /skynet presence map [on | off | status | refresh]")
+                return
+            end
+            if methods[option] then
+                local called, ok, err = pcall(methods[option])
+                if not called then report_error("Native presence map command failed"); return end
+                if not ok then report_error(err); return end
+            end
+            report("Alliance map: " .. native_presence_map.Status())
+        elseif string.lower(args[2]) == "refresh" and not args[3] then
             local ok, err = session.RefreshPresence()
             if not ok then report_error("Presence refresh not sent: " .. tostring(err))
             else report("Refreshing live presence") end
-        else report_error("Usage: /skynet presence [refresh]") end
+        else report_error("Usage: /skynet presence [refresh | map [on | off | status | refresh]]") end
         return
     end
     local cache = session.GetPresence()
@@ -896,6 +917,7 @@ local function help()
     report("/skynet settings refresh - Refresh plugin settings from the server")
     report("/skynet presence - List online alliance characters and sectors")
     report("/skynet presence refresh - Reload the live alliance roster")
+    report("/skynet presence map [on | off | status | refresh] - Native alliance map markers")
     report("/skynet sightings - List recent alliance sightings")
     report("/skynet sightings refresh - Refresh sighting access")
     report("/skynet sightings probe - List confirmed local contacts without sending a report")
@@ -1025,6 +1047,12 @@ if session then
     end)
     if chat_ok then native_chat = chat_result
     else report_error("Native chat adapter unavailable") end
+    local map_ok, map_result = pcall(function()
+        return dofile("Skynet/native_presence_map.lua")(session, dofile("Skynet/native_navmap.lua"),
+            function() return Timer() end, function() return in_game and not unloading end, report_error)
+    end)
+    if map_ok then native_presence_map = map_result
+    else report_error("Native presence map unavailable") end
     sighting_observer = dofile("Skynet/sighting_observer.lua")(session, function() return Timer() end,
         function()
             if unloading or not in_game or not already_in_game() then return end
@@ -1041,6 +1069,7 @@ if session then
 
     local lifecycle = {}
     function lifecycle:UNLOAD_INTERFACE()
+        if native_presence_map then pcall(native_presence_map.StopGame) end
         if navmap_probe_ok and type(navmap_probe) == "table" then pcall(navmap_probe.Clear) end
         unloading, in_game = true, false
         sighting_observer.Reset()
@@ -1050,6 +1079,7 @@ if session then
         session.Stop()
     end
     function lifecycle:PLAYER_LOGGED_OUT()
+        if native_presence_map then pcall(native_presence_map.StopGame) end
         if navmap_probe_ok and type(navmap_probe) == "table" then pcall(navmap_probe.Clear) end
         in_game, auto_attempted = false, false
         sighting_observer.Reset()
@@ -1063,6 +1093,7 @@ if session then
         if unloading then return end
         if not in_game then in_game, auto_attempted = true, false end
         if native_chat then pcall(native_chat.Resume) end
+        if native_presence_map then pcall(native_presence_map.Resume) end
         maybe_auto_connect()
         maybe_auto_login()
     end
@@ -1135,7 +1166,8 @@ if session then
     end
     initialized = true
     if not in_game and not unloading then in_game = already_in_game() end
-    -- Also start native chat when VO reloads the interface in-game.
+    -- Also start native adapters when VO reloads the interface in-game.
+    if native_presence_map and not unloading then pcall(native_presence_map.Resume) end
     if native_chat and not unloading then pcall(native_chat.Resume) end
     maybe_auto_connect()
     maybe_auto_login()

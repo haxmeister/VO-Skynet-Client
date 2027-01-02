@@ -40,6 +40,8 @@ jobs:
         run: lua${{ matrix.lua }} tests/mock_vo.lua
       - name: Test alliance presence lifecycle
         run: lua${{ matrix.lua }} tests/mock_presence.lua
+      - name: Test native alliance presence markers
+        run: lua${{ matrix.lua }} tests/mock_native_presence_map.lua
       - name: Test player sighting lifecycle
         run: lua${{ matrix.lua }} tests/mock_sightings.lua
       - name: Test the native chat adapter

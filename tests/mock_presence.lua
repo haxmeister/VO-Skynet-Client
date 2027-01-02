@@ -106,7 +106,7 @@ end
 cmd("presence")
 assert(saw("Log in to Skynet first"))
 cmd("presence", "extra")
-assert(saw("Usage: /skynet presence [refresh]"))
+assert(saw("Usage: /skynet presence [refresh | map [on | off | status | refresh]]"))
 connect()
 change(5597)
 quiet()
@@ -315,6 +315,30 @@ local function invalidate(retry)
     reply('{"action":"presence.invalidated","retry":' .. retry .. '}')
 end
 subscribed(1, pilot)
+-- Exercise the real native display command with the authorized cache.
+local map_handles, map_fields = {}, {}
+local function widget(kind, child)
+    local data = {kind=kind, visible="YES", [1]=child}
+    local w = assert(io.tmpfile())
+    map_handles[#map_handles+1] = {w, debug.getmetatable(w)}
+    map_fields[w] = data
+    if child then map_fields[child].parent = w end
+    debug.setmetatable(w, {__index=data, __newindex=function(_, key, value)
+        assert(kind == "navmap" and key:match("^COLOR%d+$") and (value == "0 255 255" or value == nil))
+        data[key] = value
+    end})
+    return w
+end
+local map = widget("navmap")
+local colors = map_fields[map]
+env.PDAShipNavigationTab = widget("hbox", widget("frame", widget("hbox", widget("zbox", map))))
+env.iup = {GetType=function(w) return map_fields[w].kind end,
+    GetParent=function(w) return map_fields[w].parent end}
+env.ProcessEvent("PLAYER_ENTERED_GAME")
+cmd("presence", "map", "status")
+assert(saw("Alliance map: off"))
+cmd("presence", "map", "on")
+assert(saw("Alliance map: on") and colors.COLOR5610 == nil)
 next_message("standing.list")
 reply('{"action":"standing.list_result","ok":0,"error":"test"}')
 quiet()
@@ -337,8 +361,12 @@ local jumped = '{"id":10,"name":"Wingman","sector":5597,"sector_name":"Odia M-14
 delta(3, 10, jumped)
 assert(api.GetPresence().characters[2].sector == 5597)
 assert(api.GetPresence().characters[2].guild_tag == "TAG")
+assert(colors.COLOR5597 == "0 255 255" and not colors.COLOR5610)
+cmd("presence", "map", "refresh")
+assert(saw("1 marked, 1 live alliance sectors"))
+quiet()
 delta(4, 10, "null")
-assert(#api.GetPresence().characters == 1)
+assert(#api.GetPresence().characters == 1 and colors.COLOR5597 == nil)
 delta(4, 10, jumped) -- duplicate revision is ignored
 assert(#api.GetPresence().characters == 1)
 quiet()
@@ -365,10 +393,17 @@ invalidate(1)
 next_message("presence.subscribe")
 subscribed(9, pilot .. "," .. jumped)
 assert(api.GetPresence().state == "ready" and #api.GetPresence().characters == 2)
+assert(colors.COLOR5597 == "0 255 255")
+cmd("presence", "map", "off")
+assert(saw("Alliance map: off") and colors.COLOR5597 == nil)
+quiet()
+cmd("presence", "map", "on")
+assert(colors.COLOR5597 == "0 255 255")
+quiet()
 -- Wrong alliance and malformed deltas fail closed; manual refresh is possible.
 delta(10, 10, jumped, 6)
 next_message("presence.subscribe")
-assert(not api.GetPresence().characters)
+assert(not api.GetPresence().characters and colors.COLOR5597 == nil)
 subscribed(10, pilot .. "," .. pilot)
 assert(api.GetPresence().state == "error" and not api.GetPresence().characters)
 cmd("presence", "refresh")
@@ -392,14 +427,20 @@ ack(5610)
 next_message("settings.get")
 reply('{"action":"settings.get_result","ok":0,"error":"test"}')
 next_message("presence.subscribe")
-subscribed(0, pilot, 6)
+subscribed(0, pilot .. "," .. jumped, 6)
 next_message("standing.list")
 reply('{"action":"standing.list_result","ok":0,"error":"test"}')
-assert(api.GetPresence().alliance_id == 6 and #api.GetPresence().characters == 1)
+assert(api.GetPresence().alliance_id == 6 and #api.GetPresence().characters == 2)
+assert(colors.COLOR5597 == "0 255 255")
 quiet()
 print("Live presence snapshot, deltas, safe copies, gap recovery, access changes and relogin: PASS")
 env.ProcessEvent("UNLOAD_INTERFACE")
 assert(api.Status().state == "disconnected" and not api.GetPresence().characters)
+assert(colors.COLOR5597 == nil)
+for _, entry in ipairs(map_handles) do
+    debug.setmetatable(entry[1], entry[2])
+    entry[1]:close()
+end
 change(5611)
 quiet()
 print("Presence initial unknown, request timeout, old timer and unload: PASS")
