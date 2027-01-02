@@ -346,9 +346,14 @@ without moving the row. Newly seen players or players spotted in a
 different sector move to the top. Known colors stay visible when a
 renewal has missing appearance data.
 
-The panel removes expired rows on its own. Both HUD panels sit side
-by side between the radars when enabled. Either panel can be turned
-off on its own; the remaining panel stays centered.
+The panel removes expired rows on its own. It leaves out your own
+character and players whose locations are already shown in the
+alliance presence HUD. Other sightings stay visible, including
+alliance members whose live locations are not shown.
+
+Both HUD panels sit side by side between the radars when enabled.
+Either panel can be turned off on its own; the remaining panel
+stays centered.
 
 ### Alliance standings and warranties
 

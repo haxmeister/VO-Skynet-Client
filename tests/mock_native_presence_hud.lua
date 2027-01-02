@@ -85,27 +85,54 @@ ready(many)
 adapter.StateChanged()
 assert(text(true):find("+ 3 more",1,true) and not text(false):find("Pilot8",1,true))
 -- Both independently controlled displays may coexist on the same layer.
+-- A member with an unknown location is still a useful sighting.
+many[2].sector, many[2].sector_name = nil, nil
+ready(many)
+adapter.StateChanged()
 local spots=run("Skynet/native_sightings_hud.lua")(new_panel, {
     GetSightings=function() return {state="ready",can_receive=true,sightings={
+        {name="Self renamed",sector=4765,sector_name="Dau L-10",age_seconds=10,vo_character_id=42},
+        {name="SELF",sector=4765,sector_name="Dau L-10",age_seconds=10},
+        {name="pilot2",sector=4765,sector_name="Dau L-10",age_seconds=10,vo_character_id=70},
+        {name="Pilot3",sector=4765,sector_name="Dau L-10",age_seconds=10,vo_character_id=71},
+        {name="Pilot10",sector=4765,sector_name="Dau L-10",age_seconds=10,vo_character_id=72},
         {name="Visitor",sector=4765,sector_name="Dau L-10",age_seconds=10,vo_character_id=2},
     }} end,
+    GetAccount=function() return {state="logged_in",character={name="Self",vo_character_id=42}} end,
     GetStanding=function() return {standing="kos"} end,
     GetPresence=function() return {state="ready",characters={{sector=4765,sector_faction_id=3}}} end,
 }, function() return in_game end, output.character_label,
     function() return {} end, appearance.GetFaction,
-    function() return {SetTimeout=function() end,Kill=function() end} end)
+    function() return {SetTimeout=function() end,Kill=function() end} end, nil, adapter.DisplayedLocations)
 assert(spots.Enable() and #ui.fields[anchor]==1 and #ui.fields[holder]==2)
 assert(text(true):find("SKYNET | ALLIANCE",1,true) and text(true):find("SKYNET | SIGHTINGS",1,true))
 assert(text(true):find("Visitor - Dau L-10 (10s) KOS",1,true))
 assert(raw(true):find(" - \12700C864Dau L-10",1,true))
+assert(text(true):find("SKYNET | SIGHTINGS (3)",1,true))
+assert(not text(true):find("Self renamed",1,true) and not text(true):find("SELF -",1,true))
+assert(not text(true):find("pilot2 - Dau L-10",1,true))
+assert(text(true):find("Pilot3 - Dau L-10",1,true) and text(true):find("Pilot10 - Dau L-10",1,true))
+-- Losing permission to see presence must restore the still-live contact.
+cache={state="paused"}
+adapter.StateChanged()
+spots.StateChanged()
+assert(text(true):find("pilot2 - Dau L-10",1,true))
+ready(many)
+adapter.StateChanged()
+spots.StateChanged()
+assert(not text(true):find("pilot2 - Dau L-10",1,true))
 assert(spots.Disable() and #ui.fields[anchor]==1 and #ui.fields[holder]==1 and not text(true):find("Visitor",1,true))
 assert(spots.Enable() and #ui.fields[holder]==2)
 assert(adapter.Disable() and #ui.fields[holder]==1 and text(true):find("Visitor",1,true))
+spots.StateChanged()
+assert(text(true):find("pilot2 - Dau L-10",1,true))
 assert(not text(true):find("SKYNET | ALLIANCE",1,true))
 assert(spots.Disable() and not ui.fields[anchor][1])
 -- Enable in the opposite order; the same host is still used.
 assert(spots.Enable() and #ui.fields[anchor]==1)
 assert(adapter.Enable() and #ui.fields[anchor]==1)
+spots.StateChanged()
+assert(not text(true):find("pilot2 - Dau L-10",1,true))
 assert(text(true):find("SKYNET | ALLIANCE",1,true) and text(true):find("SKYNET | SIGHTINGS",1,true))
 assert(adapter.Disable() and spots.Disable() and not ui.fields[anchor][1])
 -- Current HUD can change to a modern empty auxiliary box. Do not use

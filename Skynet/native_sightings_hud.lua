@@ -1,8 +1,30 @@
 -- Same passive widget builder as alliance presence, with a shared
 -- bottom-center placement and a timer only while active sightings are displayed.
-return function(new_panel, session, in_game, character_label, remote_appearance, get_faction, make_timer, local_sector_faction)
+return function(new_panel, session, in_game, character_label, remote_appearance, get_faction, make_timer, local_sector_faction, displayed_locations)
     local function rows(snapshot, clean, limit, neutral)
-        local lines, count = {}, #snapshot.sightings
+        local lines, count = {}, 0
+        local duplicates = displayed_locations and displayed_locations() or {}
+        local account = session.GetAccount and session.GetAccount()
+        local own = account and account.state == "logged_in" and account.character
+        local own_name = own and type(own.name) == "string" and string.lower(own.name)
+        local own_id = own and own.vo_character_id
+        local filtered = {}
+        for _, row in ipairs(snapshot.sightings) do
+            local name = string.lower(row.name)
+            -- The presence row ID is a Skynet ID, not a VO ID. Use the
+            -- actual game identity for self and the displayed game names
+            -- for presence duplicates. Legacy sightings lack a VO ID.
+            local self_sighting
+            if own_id and row.vo_character_id then
+                self_sighting = own_id == row.vo_character_id
+            else
+                self_sighting = own_name == name
+            end
+            if not self_sighting and not duplicates[name] then
+                filtered[#filtered+1] = row
+            end
+        end
+        count = #filtered
         -- A sighting can come from an older client without sector
         -- metadata. Use a confirmed live alliance sector if unambiguous.
         local sector_factions = {}
@@ -17,7 +39,7 @@ return function(new_panel, session, in_game, character_label, remote_appearance,
             end
         end
         for i = 1, math.min(count, limit) do
-            local row = snapshot.sightings[i]
+            local row = filtered[i]
             local label, color = character_label(clean(row.name, 32), remote_appearance(row), neutral)
             local faction = row.sector_faction_id
                 or (local_sector_faction and local_sector_faction(row.sector))

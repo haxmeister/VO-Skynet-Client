@@ -10,6 +10,7 @@ return function(session, in_game, character_label, remote_appearance, get_factio
     local ticker
     local wanted, hud_shown = false, true
     local status, shown_count = "off", 0
+    local displayed_locations = {}
     local records, limit, max_records = {}, 6, 8
 
     local function get(fn)
@@ -237,12 +238,16 @@ return function(session, in_game, character_label, remote_appearance, get_factio
     end
     local neutral = "\127B9F0F0"
     local function rows(snapshot)
-        local lines, count = {}, 0
+        local lines, count, locations = {}, 0, {}
         for _, row in ipairs(snapshot.characters) do
             if row.id ~= snapshot.character_id then
                 count = count+1
                 if count <= limit then
                     local label, color = character_label(clean(row.name, 32), remote_appearance(row), neutral)
+                    -- Only deduplicate locations actually displayed. A
+                    -- row with no location (or below the row limit) is
+                    -- still useful in the sightings HUD.
+                    if row.sector then locations[string.lower(row.name)] = true end
                     local sector = row.sector and clean(row.sector_name, 28) or "Unknown sector"
                     local info = row.sector and get_faction(row.sector_faction_id)
                     local sector_label, sector_color = character_label(sector, info, neutral)
@@ -253,11 +258,11 @@ return function(session, in_game, character_label, remote_appearance, get_factio
         end
         if count == 0 then lines[1] = "No other members online" end
         if count > limit then lines[#lines+1] = "+ " .. (count-limit) .. " more  (/skynet presence)" end
-        return {"SKYNET | ALLIANCE (" .. count .. ")", table.concat(lines, "\n")}, count
+        return {"SKYNET | ALLIANCE (" .. count .. ")", table.concat(lines, "\n")}, count, locations
     end
 
     local function refresh()
-        shown_count = 0
+        shown_count, displayed_locations = 0, {}
         if not wanted then hide_current(); status = "off"; return end
         if not in_game() then status = "waiting for game"; return end
         local snapshot = options.snapshot and options.snapshot() or session.GetPresence()
@@ -279,9 +284,9 @@ return function(session, in_game, character_label, remote_appearance, get_factio
         if not r or not r.ready or not owned(current, r) then
             hide(current, r); status = "HUD panel unavailable"; return
         end
-        local titles, count
+        local titles, count, locations
         if options.rows then titles, count = options.rows(snapshot, clean, limit, neutral)
-        else titles, count = rows(snapshot) end
+        else titles, count, locations = rows(snapshot) end
         local ok, changed = set(r.group, "visible", "YES")
         if not ok then hide(current, r); status = "HUD panel unavailable"; return end
         for i, w in ipairs(r.labels) do
@@ -294,7 +299,7 @@ return function(session, in_game, character_label, remote_appearance, get_factio
         if changed and not call(r.api.Refresh, r.host.group) then
             hide(current, r); status = "HUD refresh failed"; return
         end
-        shown_count = count
+        shown_count, displayed_locations = count, locations or {}
         status = "visible via HUD." .. current.name
     end
     local function stop_ticker()
@@ -347,7 +352,7 @@ return function(session, in_game, character_label, remote_appearance, get_factio
         hud_shown = false
         stop_ticker()
         hide_current()
-        shown_count = 0
+        shown_count, displayed_locations = 0, {}
         status = wanted and "waiting for flight HUD" or "off"
     end
     function adapter.StopGame()
@@ -355,8 +360,13 @@ return function(session, in_game, character_label, remote_appearance, get_factio
         -- Never dereference them after the game's in_game flag clears.
         stop_ticker()
         if in_game() then hide_current() end
-        hud_shown, shown_count = false, 0
+        hud_shown, shown_count, displayed_locations = false, 0, {}
         status = wanted and "waiting for game" or "off"
+    end
+    function adapter.DisplayedLocations()
+        local copy = {}
+        for name in pairs(displayed_locations) do copy[name] = true end
+        return copy
     end
     function adapter.Status()
         return (wanted and "on" or "off") .. " (" .. status .. "; " .. shown_count

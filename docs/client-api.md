@@ -429,8 +429,12 @@ cannot reserve sighting actions.
 making a report. It helps test the native APIs in the game.
 `/skynet sightings hud on`, `off`, `toggle` and `status` control a
 passive HUD panel independent of alliance presence. Both panels
-share a centered native row between the radars. When visible with
-active rows, a one-second local timer updates age and expiry.
+share a centered native row between the radars. The sightings HUD
+excludes the local game character and characters whose known
+locations are already displayed by the presence HUD. This filter
+only affects the HUD, not `GetSightings()` or the text command.
+When visible with active rows, a one-second local timer updates
+age and expiry.
 Known native colors and authorized live sector data can fill in
 missing sighting colors. It never creates dialogs, takes focus, or
 polls the server.

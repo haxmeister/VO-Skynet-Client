@@ -822,6 +822,9 @@ local function presence_command(args)
                 local called, ok, err = pcall(methods[option])
                 if not called then report_error("Native presence HUD command failed"); return end
                 if not ok then report_error(err); return end
+                -- A panel toggle changes which sightings are redundant,
+                -- even when no new network message has arrived.
+                if sightings_hud then pcall(sightings_hud.StateChanged) end
             end
             report("Alliance HUD: " .. presence_hud.Status())
         elseif string.lower(args[2]) == "refresh" and not args[3] then
@@ -1052,7 +1055,9 @@ if session then
         return dofile("Skynet/native_sightings_hud.lua")(panel_factory, session,
             function() return in_game and not unloading end,
             output.character_label, spot_appearance, appearance.GetFaction, function() return Timer() end,
-            local_sector_faction)
+            local_sector_faction, function()
+                return presence_hud and presence_hud.DisplayedLocations() or {}
+            end)
     end)
     if sight_hud_ok then sightings_hud = sight_hud_result
     else report_error("Native sightings HUD unavailable") end

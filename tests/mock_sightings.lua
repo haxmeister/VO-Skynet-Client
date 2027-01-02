@@ -368,6 +368,11 @@ assert(ui.titles(anchor,true):find("(29s)",1,true))
 now = now + 1000
 fire_timer(1000)
 assert(ui.titles(anchor,true):find("No recent sightings",1,true) and not ui.titles(anchor,true):find("Visitor",1,true))
+-- Self observations remain in the feed but never take up HUD space.
+received(123, 304, "Current Pilot", 10)
+assert(#api.GetSightings().sightings == 1)
+assert(ui.titles(anchor,true):find("No recent sightings",1,true))
+assert(not ui.titles(anchor,true):find("Current Pilot",1,true))
 -- Clear the HUD and cancel both scan and tick timers on lost access.
 received(321, 303, "Visitor", 10)
 invalidation(0)
