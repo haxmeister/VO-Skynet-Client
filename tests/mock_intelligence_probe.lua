@@ -273,6 +273,7 @@ local function shared(action, target, source)
     commands.skynet("skynet", {"test", "navmap", action, target, source})
     return table.concat(messages, "\n")
 end
+assert(shared("sharedcolor", "4715", "bad"):find("target=4715, source=invalid string", 1, true))
 assert(shared("sharedcolor", "4714", "4713"):find("Target already has", 1, true))
 assert(shared("sharedcolor", "5000", "4713"):find("same system", 1, true))
 assert(shared("sharedcolor", "4715", "4716"):find("existing native numeric color", 1, true))
@@ -280,7 +281,12 @@ timer_failure = true
 assert(shared("sharedcolor", "4715", "4713"):find("Could not arm", 1, true))
 assert(colors[4715] == nil)
 timer_failure = false
-assert(shared("sharedcolor", "4715", "4713"):find("colors[4715]=127", 1, true))
+-- Simulate a protected-call wrapper that only forwards three
+-- arguments; the command must capture both IDs instead.
+local old_pcall = env.pcall
+env.pcall = function(fn, a, b, c) return pcall(fn, a, b, c) end
+assert(shared("sharedcolor", "4715", "4713 "):find("colors[4715]=127", 1, true))
+env.pcall = old_pcall
 assert(colors[4715] == 127 and env.SystemNotes[19][4715] == nil and colors[4713] == 127)
 assert(shared("sharedcolor", "4716", "4713"):find("Clear the active test color", 1, true))
 local shared_timer = test_timers[#test_timers]

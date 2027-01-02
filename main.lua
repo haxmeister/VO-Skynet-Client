@@ -497,8 +497,11 @@ local function run_navmap_probe(action, sector_id, source_id)
         if ran then color_result(ok, message) else report_error("Navmap color test failed; reload the interface") end
         return
     elseif action == "sharedcolor" then
-        local ran, ok, message = pcall(navmap_probe.PaintShared, function() return Timer() end,
-            color_result, sector_id, source_id)
+        -- Capture both IDs in the closure instead of relying on the
+        -- game's protected-call argument forwarding.
+        local ran, ok, message = pcall(function()
+            return navmap_probe.PaintShared(function() return Timer() end, color_result, sector_id, source_id)
+        end)
         if ran then color_result(ok, message) else report_error("Shared map color test failed") end
         return
     elseif action == "sharedclear" then

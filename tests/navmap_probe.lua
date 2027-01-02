@@ -4,8 +4,9 @@ local probe = {}
 local native = dofile("Skynet/native_navmap.lua")
 local get, locate, visibility, attribute = native.Get, native.Locate, native.Visibility, native.Attribute
 local function id(value)
-    if type(value) == "string" and #value <= 10 and value:match("^%d+$") then
-        value = tonumber(value)
+    if type(value) == "string" and #value <= 32 then
+        local digits = value:match("^%s*(%d+)%s*$")
+        if digits and #digits <= 10 then value = tonumber(digits) end
     end
     if type(value) == "number" and value >= 1 and value <= 2147483647
         and value == math.floor(value) then return value end
@@ -388,7 +389,12 @@ function probe.PaintShared(make_timer, notify, target_id, source_id)
     if active or shared_active then return nil, "Clear the active test color first" end
     local target, source = id(target_id), id(source_id)
     if not target or not source or target > 8448 or source > 8448 or source == target then
-        return nil, "Choose two different sector IDs from 1 to 8448"
+        local function display(parsed, raw)
+            if parsed then return tostring(parsed) end
+            return "invalid " .. type(raw)
+        end
+        return nil, "Choose two different sector IDs from 1 to 8448 (target="
+            .. display(target, target_id) .. ", source=" .. display(source, source_id) .. ")"
     end
     local system = math.floor((target - 1) / 256) + 1
     if math.floor((source - 1) / 256) + 1 ~= system then
